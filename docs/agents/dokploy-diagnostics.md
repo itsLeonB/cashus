@@ -1,7 +1,7 @@
 # Dokploy diagnostics
 
-Use `scripts/dokploy_diagnostics.py` for read-only access checks and offline test
-payloads. It needs Python 3 and curl; no Python packages are required.
+Use `scripts/dokploy_diagnostics.py` for read-only access and migrator checks,
+and offline test payloads. It needs Python 3 and curl; no Python packages are required.
 
 ## Check access
 
@@ -33,6 +33,42 @@ The helper reports Access/challenge markers only when the body contains them;
 otherwise it leaves the source unconfirmed. Use the request ID to inspect the
 matching policy/log before retrying. A transport error does not prove an auth error.
 A valid empty project list verifies the API response, not deploy permissions.
+
+## Check the migrator
+
+After the user approves read-only access, use the same exports as the access
+check and select the intended application explicitly:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/dokploy_diagnostics.py migrator \
+  --application-id MIGRATOR_APP_ID
+```
+
+The command reads the selected app, its runtime service, and up to ten task
+records through GET requests only. It checks the saved restart policy **and the
+actual Swarm policy**, configured/runtime replica counts, and the newest observed
+task's actual state and numeric exit code. It resolves the service by the task's
+service ID: Dokploy can give the image and service the same name, so name-based
+Docker inspection can return the image instead. It verifies that task/service
+identities match the selected app and forwards its server ID for remote reads. It does not read process logs, deploy, change settings, or
+run SQL. API response files stay in private temporary directories and are removed
+after each request; output excludes environment values and raw errors.
+
+Exit 0 requires one configured replica, at most one runtime replica, both restart
+conditions set to `none`, and a completed task with actual exit 0. Runtime replicas
+0 means the service is stopped; the output still describes only the last observed
+task. Exit 1 means a bad setting, incomplete/failed task, or an unknown result.
+A green deployment record is never a substitute for process success.
+
+Missing/expired task records, malformed metadata, API errors, or history above the
+probe limit cannot establish success. The command makes no release-attempt mapping
+claim: even a PASS is task evidence, not proof that a particular deployment or the
+whole release succeeded. A later deploy can change the result. Each HTTP request
+has a 20-second limit; checks stop on the first read failure.
+
+If the runtime policy is `any`, even exit 0 permits a restart. After owner approval,
+set the migrator's Restart Policy to `{"Condition":"none"}` in Dokploy and deploy
+once to apply it. The diagnostic command itself never makes that change.
 
 ## Prepare a disposable test
 

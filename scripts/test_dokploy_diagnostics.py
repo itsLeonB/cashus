@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import dokploy_diagnostics as diagnostics
 
@@ -153,6 +154,181 @@ class DokployDiagnosticsTests(unittest.TestCase):
                     contextlib.redirect_stderr(output):
                 self.assertEqual(diagnostics.main(), 1)
             self.assertNotIn("private-secret", output.getvalue())
+
+
+class MigratorDiagnosticsTests(unittest.TestCase):
+    def setUp(self):
+        self.env = {
+            "DOKPLOY_HOST": "https://dokploy.example.test",
+            "DOKPLOY_TOKEN": "private-token",
+        }
+        self.responses = {
+            ("application.one", "migrator-app"): {
+                "applicationId": "migrator-app", "appName": "migrator-test",
+                "restartPolicySwarm": {"Condition": "none"},
+                "applicationStatus": "done", "env": "private-db-password", "replicas": 1,
+            },
+            ("docker.getServiceContainersByAppName", "migrator-test"): [
+                {"containerId": "task-new"}, {"containerId": "task-old"},
+            ],
+            ("docker.getConfig", "service-id"): {
+                "ID": "service-id",
+                "Spec": {"Name": "migrator-test", "Mode": {"Replicated": {"Replicas": 1}},
+                         "TaskTemplate": {"RestartPolicy": {"Condition": "none"},
+                                          "ContainerSpec": {"Env": ["private-db-password"]}}},
+            },
+            ("docker.getConfig", "task-new"): {
+                "ServiceID": "service-id", "CreatedAt": "2026-11-28T15:07:00Z",
+                "Status": {"State": "complete", "ContainerStatus": {"ExitCode": 0}},
+            },
+            ("docker.getConfig", "task-old"): {
+                "ServiceID": "service-id", "CreatedAt": "2026-11-28T15:00:00Z",
+                "Status": {"State": "failed", "Err": "private-db-password",
+                           "ContainerStatus": {"ExitCode": 1}},
+            },
+        }
+        # Dokploy can give the image and service the same name. Generic inspect
+        # by name returns the image; the task's service ID is unambiguous.
+        self.responses[("docker.getConfig", "migrator-test")] = {
+            "Id": "image-id", "Config": {"Env": ["private-image-setting"]},
+        }
+        self.calls = []
+        self.http_status = 200
+
+    def fake_curl(self, args, **kwargs):
+        self.assertEqual(args[args.index("--request") + 1], "GET")
+        self.assertNotIn("--location", args)
+        self.assertNotIn("--insecure", args)
+        self.assertNotIn("private-token", " ".join(args))
+        config = dict(line.split(" = ", 1) for line in kwargs["input"].splitlines()
+                      if not line.startswith("header"))
+        url = urlsplit(json.loads(config["url"]))
+        query = parse_qs(url.query)
+        route = url.path.removeprefix("/api/")
+        target = query.get("applicationId", query.get("appName", query.get("containerId")))[0]
+        self.calls.append((route, target, query))
+        body = self.responses[(route, target)]
+        Path(json.loads(config["output"])).write_text(json.dumps(body))
+        Path(json.loads(config["dump-header"])).write_text("HTTP/2 200\n")
+        return subprocess.CompletedProcess(args, 0, str(self.http_status), "private-transport-error")
+
+    def check(self):
+        result = diagnostics.check_migrator(self.env, "migrator-app", runner=self.fake_curl)
+        self.assertNotIn("private-", result[1])
+        return result
+
+    def test_success_uses_actual_exit_and_runtime_policy_not_ui_status(self):
+        self.responses[("application.one", "migrator-app")]["applicationStatus"] = "error"
+        success, message = self.check()
+        self.assertTrue(success, message)
+        self.assertIn("exit=0", message)
+        self.assertIn("restart=none", message)
+        self.assertIn("deployment", message.lower())
+        self.assertFalse(any(route == "docker.getConfig" and target == "migrator-test"
+                             for route, target, _ in self.calls))
+
+    def test_saved_none_does_not_hide_runtime_restart_any(self):
+        service = self.responses[("docker.getConfig", "service-id")]
+        service["Spec"]["TaskTemplate"]["RestartPolicy"]["Condition"] = "any"
+        success, message = self.check()
+        self.assertFalse(success)
+        self.assertIn("restart=any", message)
+
+    def test_runtime_none_does_not_hide_unset_saved_policy(self):
+        self.responses[("application.one", "migrator-app")]["restartPolicySwarm"] = None
+        success, message = self.check()
+        self.assertFalse(success)
+        self.assertIn("saved restart=unset", message)
+
+    def test_done_deployment_is_not_proof_of_completed_process(self):
+        for state, exit_code in (("running", 0), ("failed", 1), ("complete", None)):
+            with self.subTest(state=state, exit_code=exit_code):
+                task = self.responses[("docker.getConfig", "task-new")]
+                task["Status"] = {"State": state, "ContainerStatus": {"ExitCode": exit_code}}
+                success, _ = self.check()
+                self.assertFalse(success)
+
+    def test_newest_task_wins_even_when_history_is_out_of_order(self):
+        self.responses[("docker.getServiceContainersByAppName", "migrator-test")].reverse()
+        success, message = self.check()
+        self.assertTrue(success, message)
+
+    def test_docker_nanosecond_times_are_ordered_without_losing_precision(self):
+        self.responses[("docker.getConfig", "task-new")]["CreatedAt"] = "2026-11-28T15:07:00.123456789Z"
+        self.responses[("docker.getConfig", "task-old")]["CreatedAt"] = "2026-11-28T15:07:00.123456788Z"
+        self.responses[("docker.getServiceContainersByAppName", "migrator-test")].reverse()
+        success, message = self.check()
+        self.assertTrue(success, message)
+
+    def test_multiple_replicas_are_not_a_single_run_configuration(self):
+        for replicas in (0, 2):
+            with self.subTest(replicas=replicas):
+                self.responses[("application.one", "migrator-app")]["replicas"] = replicas
+                success, _ = self.check()
+                self.assertFalse(success)
+
+    def test_stopped_runtime_is_reported_without_hiding_last_exit(self):
+        self.responses[("docker.getConfig", "service-id")]["Spec"]["Mode"]["Replicated"]["Replicas"] = 0
+        success, message = self.check()
+        self.assertTrue(success, message)
+        self.assertIn("desired replicas=0", message)
+        self.assertIn("task evidence only", message)
+
+    def test_http_errors_and_unknown_policy_values_are_redacted(self):
+        for status in (302, 401, 500):
+            with self.subTest(status=status):
+                self.http_status = status
+                success, message = self.check()
+                self.assertFalse(success)
+                self.assertIn(str(status), message)
+        self.http_status = 200
+        self.responses[("docker.getConfig", "service-id")]["Spec"]["TaskTemplate"]["RestartPolicy"] = {"Condition": "private-value"}
+        success, message = self.check()
+        self.assertFalse(success)
+        self.assertIn("restart=unknown", message)
+
+    def test_unrelated_service_or_task_is_rejected(self):
+        self.responses[("docker.getConfig", "task-new")]["ServiceID"] = "unrelated"
+        success, _ = self.check()
+        self.assertFalse(success)
+
+    def test_missing_history_does_not_report_success(self):
+        self.responses[("docker.getServiceContainersByAppName", "migrator-test")] = []
+        success, _ = self.check()
+        self.assertFalse(success)
+
+    def test_serialized_docker_inspect_objects_are_supported(self):
+        for key, value in list(self.responses.items()):
+            if key[0] == "docker.getConfig":
+                self.responses[key] = json.dumps([value])
+        success, message = self.check()
+        self.assertTrue(success, message)
+
+    def test_remote_server_is_used_for_docker_reads(self):
+        self.responses[("application.one", "migrator-app")]["serverId"] = "remote-id"
+        success, message = self.check()
+        self.assertTrue(success, message)
+        for route, _, query in self.calls:
+            if route.startswith("docker."):
+                self.assertEqual(query["serverId"], ["remote-id"])
+
+    def test_unsafe_target_is_rejected_before_network(self):
+        for app_id in ("", "app;false", "app\nname"):
+            with self.subTest(app_id=app_id), self.assertRaises(ValueError):
+                diagnostics.check_migrator(self.env, app_id, runner=self.fake_curl)
+        self.assertEqual(self.calls, [])
+
+    def test_cli_uses_read_only_probe_and_hides_sensitive_fields(self):
+        for condition, expected_exit in (("none", 0), ("any", 1)):
+            with self.subTest(condition=condition):
+                self.responses[("docker.getConfig", "service-id")]["Spec"]["TaskTemplate"]["RestartPolicy"]["Condition"] = condition
+                output = io.StringIO()
+                with patch("sys.argv", ["diagnostics", "migrator", "--application-id", "migrator-app"]), \
+                        patch.dict("os.environ", self.env, clear=True), \
+                        patch("subprocess.run", side_effect=self.fake_curl), \
+                        contextlib.redirect_stdout(output):
+                    self.assertEqual(diagnostics.main(), expected_exit)
+                self.assertNotIn("private-", output.getvalue())
 
 
 if __name__ == "__main__":

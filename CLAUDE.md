@@ -3,7 +3,7 @@
 Two independently-developed apps living in one repo:
 
 - `frontend/` — React/Vite SPA. See `frontend/CLAUDE.md` for stack, structure, and conventions.
-- `backend/` — Go API (Gin + GORM). See `backend/CLAUDE.md` for stack, structure, and conventions.
+- `backend/` — Go API (Gin + GORM). See `backend/CLAUDE.md` for stack, structure, and conventions. Before adding a command, read its command-startup examples and inspect the existing owning adapter.
 
 ## Dispatch policy: when to delegate, when to act directly
 

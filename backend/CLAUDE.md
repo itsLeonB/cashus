@@ -75,6 +75,15 @@ internal/
 - All wiring happens in `internal/provider/` — constructors use plain dependency injection (no DI container).
 - The API process must not hold idle outbound sockets (an idle socket keeps the Railway service from sleeping).
 
+### Command startup
+
+Before adding or changing an entrypoint, inspect the existing owning adapter and
+these startup examples:
+
+- `cmd/http/main.go` — full application startup.
+- `cmd/migrate/main.go` — DB-only startup without the full application graph.
+- `internal/provider/migrate_provider.go` — focused DB wiring and cleanup.
+
 ### Naming
 
 - Service implementations: `<name>ServiceImpl` struct, `New<Name>Service` constructor.

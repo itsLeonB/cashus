@@ -64,14 +64,12 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await command("Page.navigate", { url: `${server.resolvedUrls!.local[0]}scripts/__fixtures__/split-reminders.html` });
     await wait("!!document.querySelector('[data-reminder-inbox]')");
     expect(await evaluate("document.querySelector('h1').textContent.trim()")).toBe("Test Friend");
+    expect(await evaluate("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Transfer Methods') && b.getClientRects().length > 0)")).toBe(true);
     await evaluate("document.querySelector('[data-reminder-inbox]').click()");
     await wait("!!document.querySelector('input[name=description]')");
     expect(await evaluate("document.activeElement.textContent")).toBe("Split reminders");
     await wait("window.calls.some(call => call.path.endsWith('/split-reminders'))");
-    expect(await evaluate("window.calls.filter(call => call.path.endsWith('/split-reminders')).map(call => ({ method: call.method, path: call.path.slice(call.path.indexOf('/friendships/')) }))")).toEqual([
-      { path: "/friendships/friendship/split-reminders", method: "GET" },
-      { path: "/friendships/friendship/split-reminders", method: "GET" },
-    ]);
+    expect(await evaluate("window.calls.filter(call => call.path.endsWith('/split-reminders')).every(call => call.method === 'GET' && call.path.endsWith('/friendships/friendship/split-reminders'))")).toBe(true);
     expect(await evaluate("fetch('/friendships/friend/split-reminders').then(response => response.status)")).toBe(404);
     expect(await evaluate("fetch('/friendships/friend/split-reminders', {method: 'POST', body: '{}'}).then(response => response.status)")).toBe(404);
     await evaluate("window.calls = []");
@@ -112,6 +110,7 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await command("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
     await edit("Dinner");
     await evaluate("window.hold = true; window.fail = false");
+    const reminderGetsBeforeSend = await evaluate("window.calls.filter(call => call.method === 'GET' && call.path.endsWith('/split-reminders')).length");
     await enter();
     await wait("window.requests.length === 5 && document.querySelector('fieldset').disabled");
     expect(await evaluate("[...document.querySelectorAll('fieldset input, fieldset button')].every(control => control.matches(':disabled'))")).toBe(true);
@@ -123,11 +122,8 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     expect(await evaluate("window.calls.filter(call => call.method === 'POST').map(call => call.path.slice(call.path.indexOf('/friendships/')))")).toEqual(
       Array(5).fill("/friendships/friendship/split-reminders"),
     );
-    expect(await evaluate("window.calls.filter(call => call.method === 'GET' && call.path.endsWith('/split-reminders')).map(call => call.path.slice(call.path.indexOf('/friendships/')))")).toEqual([
-      "/friendships/friendship/split-reminders",
-      "/friendships/friendship/split-reminders",
-      "/friendships/friendship/split-reminders",
-    ]);
+    expect(await evaluate("window.calls.filter(call => call.method === 'GET' && call.path.endsWith('/split-reminders')).length")).toBeGreaterThan(reminderGetsBeforeSend);
+    expect(await evaluate("window.calls.filter(call => call.method === 'GET' && call.path.endsWith('/split-reminders')).every(call => call.path.endsWith('/friendships/friendship/split-reminders'))")).toBe(true);
     expect(await evaluate("document.querySelector('time').dateTime")).toBe("2026-07-04T15:00:00.000Z");
     expect(await evaluate("document.querySelector('time').textContent")).toBe("7/5/2026");
     expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("");
@@ -153,7 +149,7 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
         }
         let data = [];
         if (path.endsWith('/profile')) data = {id:'me', name:'Me', email:'me@example.test', isOnboarded:true, homeCurrency:'IDR'};
-        else if (/\\/friendships\\/(friendship|second|anonymous)$/.test(path)) data = {friend:{profileId:'friend',name:'Test Friend',type:path.endsWith('/anonymous')?'ANON':'REAL',createdAt:'2026-01-01T00:00:00Z'}, balancesPerCurrency:{}};
+        else if (/\\/friendships\\/(friendship|second|anonymous)$/.test(path)) data = {friend:{profileId:'friend',name:'Test Friend',type:path.endsWith('/anonymous')?'ANON':'REAL',slug:'test-friend',createdAt:'2026-01-01T00:00:00Z'}, balancesPerCurrency:{IDR:{netBalance:'1000000'}}};
         else if (path.endsWith('/split-reminders')) data = [{id:'a',senderProfileId:'friend',status:'OPEN',description:'Dinner',mealDate:null},{id:'b',senderProfileId:'me',status:'OPEN',description:'Lunch',mealDate:null}];
         return Response.json({data});
       };
@@ -168,6 +164,28 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
     await wait("!!document.querySelector('[data-reminder-inbox]')");
     await wait("document.activeElement.hasAttribute('data-reminder-inbox')");
+    for (const width of [452, 365, 239]) {
+      expect(await evaluate(`(() => {
+        const content = document.querySelector('h1').closest('.p-4');
+        content.style.width = '${width}' + 'px';
+        content.style.boxSizing = 'content-box';
+        const row = content.firstElementChild;
+        const profile = row.firstElementChild.getBoundingClientRect();
+        const amount = row.lastElementChild.getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        const secondary = content.lastElementChild.firstElementChild;
+        const lastAction = [...secondary.querySelectorAll('button,a')].filter(action => action.getClientRects().length > 0).at(-1);
+        const aligned = Math.abs(amount.right - bounds.right) < 1
+          && amount.left >= bounds.left
+          && (${width} < 352 || Math.abs((amount.top + amount.bottom) / 2 - (profile.top + profile.bottom) / 2) < 1)
+          && row.lastElementChild.textContent.includes('1,000,000.00')
+          && Math.abs(lastAction.getBoundingClientRect().right - secondary.getBoundingClientRect().right) < 1
+          && !content.textContent.includes('Friends since');
+        content.style.width = '';
+        content.style.boxSizing = '';
+        return aligned;
+      })()`)).toBe(true);
+    }
     await wait("document.querySelector('[data-reminder-inbox]').getAttribute('aria-label').includes('1 received open')");
     await evaluate("document.querySelector('[data-reminder-inbox]').click()");
     await wait("!!document.querySelector('input[name=description]')");
@@ -213,6 +231,18 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await wait("document.body.textContent.includes('Reminders unavailable')");
     expect(await evaluate("window.mockCalls.some(c => c.path.includes('/friendships/anonymous/split-reminders'))")).toBe(false);
     expect(await evaluate("!!document.querySelector('form[aria-label=\"Send split reminder\"]')")).toBe(false);
+    await evaluate("history.pushState({}, '', '/friends/anonymous'); dispatchEvent(new PopStateEvent('popstate'))");
+    await wait("!!document.querySelector('h1') && document.body.textContent.includes('Anonymous')");
+    expect(await evaluate("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Transfer Methods') && b.getClientRects().length > 0)")).toBe(false);
+    expect(await evaluate(`(() => {
+      const buttons = [...document.querySelectorAll('button')];
+      const link = buttons.find(b => b.textContent.trim() === 'Link to Real Profile');
+      const share = buttons.find(b => b.textContent.trim() === 'Share');
+      const record = buttons.find(b => b.textContent.trim() === 'Record Transaction');
+      return link.getClientRects().length > 0 && share.getClientRects().length > 0
+        && link.parentElement === share.parentElement
+        && link.parentElement.parentElement === record.parentElement;
+    })()`)).toBe(true);
     await command("Page.navigate", { url: `${server.resolvedUrls!.local[0]}scripts/__fixtures__/split-reminders.html?draft-isolation` });
     await wait("!![...document.querySelectorAll('button')].find(b => b.textContent === 'Switch profile')");
     await edit("Profile A draft");

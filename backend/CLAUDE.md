@@ -6,8 +6,9 @@ After making code changes, verify the implementation using:
 
 ```bash
 make lint
-make build-all
+make vulncheck
 make test
+make build-all
 ```
 
 Do not use `go build` or `go test` directly.

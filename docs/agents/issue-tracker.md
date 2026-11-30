@@ -1,6 +1,6 @@
 # Issue tracker: YouTrack
 
-Issues and specs for this repo live in the **CASH** project on YouTrack (`https://youtrack.cashus.online`), not on GitHub. GitHub is still used for the repo itself and for PRs/code review — YouTrack is the system of record for planning and triage.
+Issues and specs for this repo live in the **CASH** project on YouTrack, not on GitHub. Use issue URLs returned by the YouTrack MCP tools rather than assuming a host. GitHub holds the repository and pull requests; YouTrack holds planning and triage.
 
 ## Conventions
 

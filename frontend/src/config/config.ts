@@ -1,4 +1,5 @@
 export default {
+  DEV: import.meta.env.DEV,
   APP_NAME: "Cashus" as const,
   APP_VERSION: "0.1.0" as const,
   APP_ENV: import.meta.env.VITE_APP_ENV || ("development" as const),

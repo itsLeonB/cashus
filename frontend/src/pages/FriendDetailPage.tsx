@@ -1,4 +1,5 @@
 import { Activity, useState } from "react";
+import { PrototypeGate } from "@/pages/prototypes/CompactInboxPrototype";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useFriendship } from "@/hooks/useApi";
 import { AvatarCircle } from "@/components/AvatarCircle";
@@ -25,6 +26,10 @@ const formatDate = (date: string) =>
   });
 
 export default function FriendDetailPage() {
+  return <PrototypeGate page="friend"><FriendDetailPageContent /></PrototypeGate>;
+}
+
+function FriendDetailPageContent() {
   const { friendId } = useParams<{ friendId: string }>();
   const navigate = useNavigate();
   const {

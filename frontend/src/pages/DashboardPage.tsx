@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { PrototypeGate } from "@/pages/prototypes/CompactInboxPrototype";
 import { useAuth } from "@/contexts/AuthContext";
 import { TransactionModal } from "@/components/TransactionModal";
 import { NewGroupExpenseModal } from "@/components/NewGroupExpenseModal";
@@ -12,6 +13,10 @@ import { useDebtSummary } from "@/hooks/useApi";
 import CurrencyBalanceSummary from "@/components/CurrencyBalanceSummary";
 
 export default function DashboardPage() {
+  return <PrototypeGate page="dashboard"><DashboardPageContent /></PrototypeGate>;
+}
+
+function DashboardPageContent() {
   const { user } = useAuth();
   const { data: debtSummary, isLoading, isError } = useDebtSummary();
 

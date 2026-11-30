@@ -169,13 +169,24 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
     await wait("!!document.querySelector('[data-reminder-inbox]')");
     await wait("document.activeElement.hasAttribute('data-reminder-inbox')");
-    expect(await evaluate(`(() => {
-      const row = document.querySelector('h1').closest('.p-4').firstElementChild;
-      row.style.width = '452px';
-      const aligned = row.firstElementChild.getBoundingClientRect().top === row.lastElementChild.getBoundingClientRect().top;
-      row.style.width = '';
-      return aligned && row.lastElementChild.textContent.includes('1,000,000.00');
-    })()`)).toBe(true);
+    for (const width of [452, 365, 239]) {
+      expect(await evaluate(`(() => {
+        const content = document.querySelector('h1').closest('.p-4');
+        content.style.width = '${width}' + 'px';
+        content.style.boxSizing = 'content-box';
+        const row = content.firstElementChild;
+        const profile = row.firstElementChild.getBoundingClientRect();
+        const amount = row.lastElementChild.getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        const aligned = Math.abs(amount.right - bounds.right) < 1
+          && amount.left >= bounds.left
+          && (${width} < 352 || amount.top === profile.top)
+          && row.lastElementChild.textContent.includes('1,000,000.00');
+        content.style.width = '';
+        content.style.boxSizing = '';
+        return aligned;
+      })()`)).toBe(true);
+    }
     await wait("document.querySelector('[data-reminder-inbox]').getAttribute('aria-label').includes('1 received open')");
     await evaluate("document.querySelector('[data-reminder-inbox]').click()");
     await wait("!!document.querySelector('input[name=description]')");

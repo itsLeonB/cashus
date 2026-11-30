@@ -94,9 +94,9 @@ function FriendDetailPageContent() {
 
       {/* Friend Header */}
       <Card className="border-border/50">
-        <CardContent className="p-4 sm:p-6">
-          <div className="flex flex-wrap items-start gap-4">
-            <div className="flex min-w-0 flex-1 basis-48 items-start gap-4">
+        <CardContent className="@container p-4 sm:p-6">
+          <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[22rem]:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="flex min-w-0 items-start gap-4">
               <AvatarCircle
                 name={friendship.friend.name}
                 imageUrl={friendship.friend.avatar}
@@ -121,7 +121,11 @@ function FriendDetailPageContent() {
                 </p>
               </div>
             </div>
-            {!hasMultipleCurrencies && <AmountDisplay amount={balance} currency={activeCurrency} size="lg" showLabel />}
+            {!hasMultipleCurrencies && (
+              <div className="min-w-0 max-w-full justify-self-end text-right [overflow-wrap:anywhere]">
+                <AmountDisplay amount={balance} currency={activeCurrency} size="lg" showLabel />
+              </div>
+            )}
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-4">
             <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-2">

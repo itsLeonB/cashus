@@ -1,0 +1,19 @@
+frontend/src/pages/prototypes/CompactInboxPrototype.tsx
+  s_d8846f7ed1aec4::t_f88135f4d4a1f4 1-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "69b14f602e48b83db008365652f5951082466bfb",
+  "prompts": {},
+  "sessions": {
+    "s_d8846f7ed1aec4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2dc0944d-de5c-4de3-a3ad-21d20cb9fe35",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "itsLeonB <ellionblessan@gmail.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+frontend/scripts/split-reminders.browser.test.ts
+  s_11ae282a57efff::t_0c5fe2b9f79aee 149-153,185-211
+frontend/src/components/SplitReminderForm.tsx
+  s_11ae282a57efff::t_13321e5d36c6d8 49,52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "df57d3bc83fe01736174f424715258dbf7984ac4",
+  "prompts": {},
+  "sessions": {
+    "s_11ae282a57efff": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7076a725-a685-4a9e-b3c2-56d624f3a4a1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "itsLeonB <ellionblessan@gmail.com>"
+    }
+  }
+}

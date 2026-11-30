@@ -17,7 +17,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
   const base = `/friends/${friendshipId}`;
   if (anonymous) return page ? <div><Link to={base}>Back to friend</Link><h1 ref={title} tabIndex={-1}>Reminders unavailable</h1><p>Split reminders need a real profile.</p></div> : null;
   const count = reminders.isSuccess ? reminders.data.filter((r) => r.senderProfileId === friendProfileId && r.status === "OPEN").length : 0;
-  if (!page) return <Button asChild variant="outline" size="icon">
+  if (!page) return <Button asChild variant="outline" size="icon" className="min-h-11 w-auto min-w-11 px-2">
     <Link to={`${base}/reminders`} aria-label={reminders.isSuccess ? `Reminder inbox, ${count} received open` : "Reminder inbox, count unavailable"} data-reminder-inbox>
       <Inbox className="h-4 w-4" aria-hidden="true" />
       {count > 0 && <span className="ml-1 rounded-full bg-destructive px-1.5 text-xs text-destructive-foreground">{count}</span>}

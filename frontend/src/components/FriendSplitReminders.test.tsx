@@ -40,14 +40,14 @@ test("inbox counts only received open reminders and hides zero", () => {
   const render = () => renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter>
     <FriendSplitReminders friendshipId="friendship" friendProfileId="friend" anonymous={false} />
   </MemoryRouter></QueryClientProvider>);
-  expect(render()).toContain("count unavailable");
+  expect(render()).toContain('aria-label="Reminders, count unavailable"');
   expect(render()).toContain(">Reminders");
   client.setQueryData(queryKeys.splitReminders.open("friendship"), [
     { id: "a", senderProfileId: "friend", status: "OPEN" },
     { id: "b", senderProfileId: "me", status: "OPEN" },
     { id: "c", senderProfileId: "friend", status: "CLOSED" },
   ]);
-  expect(render()).toContain("1 received open");
+  expect(render()).toContain('aria-label="Reminders, 1 received open"');
   client.setQueryData(queryKeys.splitReminders.open("friendship"), []);
   expect(render()).toContain("0 received open");
   expect(render()).not.toContain("bg-destructive");

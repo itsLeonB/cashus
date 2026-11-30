@@ -182,7 +182,7 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
         const lastAction = [...secondary.querySelectorAll('button,a')].filter(action => action.getClientRects().length > 0).at(-1);
         const aligned = Math.abs(amount.right - bounds.right) < 1
           && amount.left >= bounds.left
-          && (${width} < 352 || amount.top === profile.top)
+          && (${width} < 352 || Math.abs((amount.top + amount.bottom) / 2 - (profile.top + profile.bottom) / 2) < 1)
           && row.lastElementChild.textContent.includes('1,000,000.00')
           && Math.abs(lastAction.getBoundingClientRect().right - secondary.getBoundingClientRect().right) < 1
           && !content.textContent.includes('Friends since');

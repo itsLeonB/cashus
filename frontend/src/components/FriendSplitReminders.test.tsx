@@ -41,6 +41,7 @@ test("inbox counts only received open reminders and hides zero", () => {
     <FriendSplitReminders friendshipId="friendship" friendProfileId="friend" anonymous={false} />
   </MemoryRouter></QueryClientProvider>);
   expect(render()).toContain("count unavailable");
+  expect(render()).toContain(">Reminders");
   client.setQueryData(queryKeys.splitReminders.open("friendship"), [
     { id: "a", senderProfileId: "friend", status: "OPEN" },
     { id: "b", senderProfileId: "me", status: "OPEN" },

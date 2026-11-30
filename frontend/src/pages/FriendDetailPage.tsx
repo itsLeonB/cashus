@@ -88,8 +88,8 @@ function FriendDetailPageContent() {
       {/* Friend Header */}
       <Card className="border-border/50">
         <CardContent className="@container p-4 sm:p-6">
-          <div className="grid min-w-0 grid-cols-1 items-start gap-4 @min-[22rem]:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="flex min-w-0 items-start gap-4">
+          <div className="grid min-w-0 grid-cols-1 items-center gap-4 @min-[22rem]:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="flex min-w-0 items-center gap-4">
               <AvatarCircle
                 name={friendship.friend.name}
                 imageUrl={friendship.friend.avatar}

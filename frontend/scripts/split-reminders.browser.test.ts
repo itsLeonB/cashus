@@ -178,10 +178,14 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
         const profile = row.firstElementChild.getBoundingClientRect();
         const amount = row.lastElementChild.getBoundingClientRect();
         const bounds = row.getBoundingClientRect();
+        const secondary = content.lastElementChild.firstElementChild;
+        const lastAction = [...secondary.querySelectorAll('button,a')].filter(action => action.getClientRects().length > 0).at(-1);
         const aligned = Math.abs(amount.right - bounds.right) < 1
           && amount.left >= bounds.left
           && (${width} < 352 || amount.top === profile.top)
-          && row.lastElementChild.textContent.includes('1,000,000.00');
+          && row.lastElementChild.textContent.includes('1,000,000.00')
+          && Math.abs(lastAction.getBoundingClientRect().right - secondary.getBoundingClientRect().right) < 1
+          && !content.textContent.includes('Friends since');
         content.style.width = '';
         content.style.boxSizing = '';
         return aligned;

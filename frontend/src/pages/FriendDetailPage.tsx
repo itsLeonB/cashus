@@ -17,13 +17,6 @@ import { useToast } from "@/hooks/use-toast";
 import { FriendBalanceSection } from "@/components/FriendBalanceSection";
 import { FriendSplitReminders } from "@/components/FriendSplitReminders";
 
-const formatDate = (date: string) =>
-  new Date(date).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-
 export default function FriendDetailPage() {
   return <FriendDetailPageContent />;
 }
@@ -116,9 +109,6 @@ function FriendDetailPageContent() {
                     <Badge variant="secondary">Anonymous</Badge>
                   </Activity>
                 </div>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Friends since {formatDate(friendship.friend.createdAt)}
-                </p>
               </div>
             </div>
             {!hasMultipleCurrencies && (
@@ -128,7 +118,7 @@ function FriendDetailPageContent() {
             )}
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-4">
-            <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center justify-end gap-2">
               <Activity
                 mode={friendship.friend.type === "ANON" ? "visible" : "hidden"}
               >

@@ -1,0 +1,21 @@
+frontend/src/components/FriendSplitReminders.test.tsx
+  s_f4d556fb7f8c78::t_de7f1ca8a12e91 43,50
+frontend/src/components/FriendSplitReminders.tsx
+  s_f4d556fb7f8c78::t_c668bd51a6c15a 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "0043d42f77375bb8eaeb9bea4501e45b2086d603",
+  "prompts": {},
+  "sessions": {
+    "s_f4d556fb7f8c78": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3d17c20a-2295-4799-ae7d-1a674de4b431",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "itsLeonB <ellionblessan@gmail.com>"
+    }
+  }
+}

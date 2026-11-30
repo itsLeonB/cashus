@@ -96,7 +96,7 @@ function FriendDetailPageContent() {
       <Card className="border-border/50">
         <CardContent className="p-4 sm:p-6">
           <div className="flex flex-wrap items-start gap-4">
-            <div className="flex min-w-0 flex-1 basis-64 items-start gap-4">
+            <div className="flex min-w-0 flex-1 basis-48 items-start gap-4">
               <AvatarCircle
                 name={friendship.friend.name}
                 imageUrl={friendship.friend.avatar}

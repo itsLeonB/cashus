@@ -154,7 +154,7 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
         }
         let data = [];
         if (path.endsWith('/profile')) data = {id:'me', name:'Me', email:'me@example.test', isOnboarded:true, homeCurrency:'IDR'};
-        else if (/\\/friendships\\/(friendship|second|anonymous)$/.test(path)) data = {friend:{profileId:'friend',name:'Test Friend',type:path.endsWith('/anonymous')?'ANON':'REAL',slug:'test-friend',createdAt:'2026-01-01T00:00:00Z'}, balancesPerCurrency:{}};
+        else if (/\\/friendships\\/(friendship|second|anonymous)$/.test(path)) data = {friend:{profileId:'friend',name:'Test Friend',type:path.endsWith('/anonymous')?'ANON':'REAL',slug:'test-friend',createdAt:'2026-01-01T00:00:00Z'}, balancesPerCurrency:{IDR:{netBalance:'1000000'}}};
         else if (path.endsWith('/split-reminders')) data = [{id:'a',senderProfileId:'friend',status:'OPEN',description:'Dinner',mealDate:null},{id:'b',senderProfileId:'me',status:'OPEN',description:'Lunch',mealDate:null}];
         return Response.json({data});
       };
@@ -169,6 +169,13 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
     await wait("!!document.querySelector('[data-reminder-inbox]')");
     await wait("document.activeElement.hasAttribute('data-reminder-inbox')");
+    expect(await evaluate(`(() => {
+      const row = document.querySelector('h1').closest('.p-4').firstElementChild;
+      row.style.width = '452px';
+      const aligned = row.firstElementChild.getBoundingClientRect().top === row.lastElementChild.getBoundingClientRect().top;
+      row.style.width = '';
+      return aligned && row.lastElementChild.textContent.includes('1,000,000.00');
+    })()`)).toBe(true);
     await wait("document.querySelector('[data-reminder-inbox]').getAttribute('aria-label').includes('1 received open')");
     await evaluate("document.querySelector('[data-reminder-inbox]').click()");
     await wait("!!document.querySelector('input[name=description]')");

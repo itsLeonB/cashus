@@ -64,7 +64,7 @@ function CurrencyBalanceSummary({
           return (
             <Row
               key={currency}
-              className={`w-full flex items-center justify-between px-6 py-3 transition-colors text-left ${
+              className={`w-full flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-6 py-3 transition-colors text-left ${
                 isClickable ? "hover:bg-muted/30 cursor-pointer" : ""
               }`}
               {...(isClickable && {

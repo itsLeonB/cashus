@@ -119,7 +119,7 @@ const App = () => {
                       <Route path="/dashboard" element={<DashboardPage />} />
                       <Route path="/friends" element={<FriendsPage />} />
                       <Route
-                        path="/friends/:friendId"
+                        path="/friends/:friendId/*"
                         element={<FriendDetailPage />}
                       />
                       <Route path="/expenses" element={<ExpensesPage />} />

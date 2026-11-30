@@ -39,7 +39,7 @@ export function MobileFAB({
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-30 flex flex-col items-end gap-3 lg:hidden">
+    <div className="fixed bottom-4 right-4 z-30 flex flex-col items-end gap-3 sm:hidden">
       {/* Backdrop */}
       {expanded && (
         <div

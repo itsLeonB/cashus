@@ -49,23 +49,27 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     };
     const wait = async (expression: string) => {
       for (let i = 0; i < 100; i++) { if (await evaluate(expression)) return; await Bun.sleep(50); }
-      throw new Error(`Timed out: ${expression}: ${await evaluate("JSON.stringify({requests: window.requests, body: document.body.innerText, value: document.querySelector('input')?.value})")}`);
+      throw new Error(`Timed out: ${expression}: ${await evaluate("JSON.stringify({requests: window.requests, calls: window.mockCalls, path: location.pathname, token: localStorage.getItem('csrfToken'), body: document.body.innerText, value: document.querySelector('input')?.value})")}`);
     };
     const edit = async (value: string, field = "description") => {
-      await evaluate(`{ const input = document.querySelector('[name=${field}]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)}); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); }`);
+      await evaluate(`{ const input = document.querySelector('input[name=${field}]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)}); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); }`);
     };
     const enter = async () => {
-      await evaluate("document.querySelector('[name=description]').focus()");
+      await evaluate("document.querySelector('input[name=description]').focus()");
       await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13 });
       await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     };
     await command("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
     await command("Emulation.setLocaleOverride", { locale: "en-US" });
     await command("Page.navigate", { url: `${server.resolvedUrls!.local[0]}scripts/__fixtures__/split-reminders.html` });
-    await wait("!!document.querySelector('[name=description]')");
+    await wait("!!document.querySelector('[data-reminder-inbox]')");
     expect(await evaluate("document.querySelector('h1').textContent.trim()")).toBe("Test Friend");
+    await evaluate("document.querySelector('[data-reminder-inbox]').click()");
+    await wait("!!document.querySelector('input[name=description]')");
+    expect(await evaluate("document.activeElement.textContent")).toBe("Split reminders");
     await wait("window.calls.some(call => call.path.endsWith('/split-reminders'))");
     expect(await evaluate("window.calls.filter(call => call.path.endsWith('/split-reminders')).map(call => ({ method: call.method, path: call.path.slice(call.path.indexOf('/friendships/')) }))")).toEqual([
+      { path: "/friendships/friendship/split-reminders", method: "GET" },
       { path: "/friendships/friendship/split-reminders", method: "GET" },
     ]);
     expect(await evaluate("fetch('/friendships/friend/split-reminders').then(response => response.status)")).toBe(404);
@@ -77,8 +81,8 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await edit("Lunch");
     await enter();
     await wait("window.requests.length === 1 && !document.querySelector('fieldset').disabled");
-    expect(await evaluate("document.querySelector('[name=description]').value")).toBe("Lunch");
-    expect(await evaluate("document.querySelector('[name=mealDate]').value")).toBe("2026-07-04");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Lunch");
+    expect(await evaluate("document.querySelector('input[name=mealDate]').value")).toBe("2026-07-04");
     expect(await evaluate("document.querySelector('[role=alert]').textContent.length > 0")).toBe(true);
     expect(await evaluate("window.requests[0].data.mealDate")).toBe("2026-07-03T15:00:00.000Z");
     expect(await evaluate("window.requests.every(request => !request.headers['idempotency-key'])")).toBe(true);
@@ -98,6 +102,13 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await enter();
     await wait("window.requests.length === 4 && !document.querySelector('fieldset').disabled");
     expect(await evaluate("window.requests[3].data.mealDate")).toBe("2026-07-05T07:00:00.000Z");
+    await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
+    await wait("!!document.querySelector('[data-reminder-inbox]')");
+    await wait("document.activeElement.hasAttribute('data-reminder-inbox')");
+    await evaluate("document.querySelector('[data-reminder-inbox]').click()");
+    await wait("!!document.querySelector('input[name=description]')");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Lunch   ");
+    expect(await evaluate("document.querySelector('input[name=mealDate]').value")).toBe("2026-07-05");
     await command("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
     await edit("Dinner");
     await evaluate("window.hold = true; window.fail = false");
@@ -114,12 +125,111 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     );
     expect(await evaluate("window.calls.filter(call => call.method === 'GET' && call.path.endsWith('/split-reminders')).map(call => call.path.slice(call.path.indexOf('/friendships/')))")).toEqual([
       "/friendships/friendship/split-reminders",
+      "/friendships/friendship/split-reminders",
+      "/friendships/friendship/split-reminders",
     ]);
     expect(await evaluate("document.querySelector('time').dateTime")).toBe("2026-07-04T15:00:00.000Z");
     expect(await evaluate("document.querySelector('time').textContent")).toBe("7/5/2026");
-    expect(await evaluate("document.querySelector('[name=description]').value")).toBe("");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("");
     expect(await evaluate("document.body.textContent.includes('Split reminder sent.')")).toBe(true);
     expect(await evaluate("window.requests.every(request => !('idempotency-key' in request.headers))")).toBe(true);
+
+    // Exercise the actual App router with only the HTTP boundary mocked.
+    await command("Page.enable");
+    await command("Page.addScriptToEvaluateOnNewDocument", { source: `
+      localStorage.setItem('csrfToken', 'fixture-only');
+      window.mockCalls = [];
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, init = {}) => {
+        const url = String(input);
+        if (!url.includes('/api/v1/')) return originalFetch(input, init);
+        const path = new URL(url).pathname;
+        const method = init.method || 'GET';
+        window.mockCalls.push({path, method});
+        if (path.endsWith('/split-reminders') && method === 'POST') {
+          if (window.mockHold) await new Promise(resolve => { window.release = resolve; });
+          window.mockCompleted = (window.mockCompleted || 0) + 1;
+          return window.mockFail === false ? Response.json({data:{}}) : Response.json({detail:'Failed'}, {status:500});
+        }
+        let data = [];
+        if (path.endsWith('/profile')) data = {id:'me', name:'Me', email:'me@example.test', isOnboarded:true, homeCurrency:'IDR'};
+        else if (/\\/friendships\\/(friendship|second|anonymous)$/.test(path)) data = {friend:{profileId:'friend',name:'Test Friend',type:path.endsWith('/anonymous')?'ANON':'REAL',createdAt:'2026-01-01T00:00:00Z'}, balancesPerCurrency:{}};
+        else if (path.endsWith('/split-reminders')) data = [{id:'a',senderProfileId:'friend',status:'OPEN',description:'Dinner',mealDate:null},{id:'b',senderProfileId:'me',status:'OPEN',description:'Lunch',mealDate:null}];
+        return Response.json({data});
+      };
+    ` });
+    await command("Page.navigate", { url: `${server.resolvedUrls!.local[0]}friends/friendship/reminders` });
+    await wait("location.pathname === '/friends/friendship/reminders' && !!window.mockCalls && !!document.querySelector('input[name=description]')");
+    await wait("document.activeElement?.textContent === 'Split reminders'");
+    expect(await evaluate("location.pathname")).toBe("/friends/friendship/reminders");
+    await edit("Production draft");
+    await enter();
+    await wait("window.mockCalls.some(c => c.method === 'POST' && c.path.endsWith('/split-reminders')) && !!document.querySelector('[role=alert]')?.textContent");
+    await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
+    await wait("!!document.querySelector('[data-reminder-inbox]')");
+    await wait("document.activeElement.hasAttribute('data-reminder-inbox')");
+    await wait("document.querySelector('[data-reminder-inbox]').getAttribute('aria-label').includes('1 received open')");
+    await evaluate("document.querySelector('[data-reminder-inbox]').click()");
+    await wait("!!document.querySelector('input[name=description]')");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Production draft");
+    await command("Runtime.evaluate", { expression: "history.back()" });
+    await wait("location.pathname === '/friends/friendship'");
+    await evaluate("history.pushState({}, '', '/friends/second/reminders'); dispatchEvent(new PopStateEvent('popstate'))");
+    await wait("!!document.querySelector('input[name=description]')");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("");
+    await edit("Second friend draft");
+    await evaluate("history.pushState({}, '', '/friends/friendship/reminders'); dispatchEvent(new PopStateEvent('popstate'))");
+    await wait("document.querySelector('input[name=description]')?.value === 'Production draft'");
+    await command("Page.reload");
+    await wait("document.querySelector('input[name=description]')?.value === ''");
+    for (const replacement of ["newer", "same", null]) {
+      const submitted = "Submitted " + (replacement ?? "unchanged");
+      const expected = replacement === "newer" ? "Newer draft" : replacement ? submitted : "";
+      const expectedDate = replacement === "newer" ? "2026-07-07" : replacement ? "2026-07-06" : "";
+      await edit(submitted);
+      await edit("2026-07-06", "mealDate");
+      await evaluate("window.mockHold = true; window.mockFail = false; window.release = undefined; window.mockCompleted = 0");
+      await enter();
+      await wait("typeof window.release === 'function' && document.querySelector('fieldset').disabled");
+      await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
+      await wait("!!document.querySelector('[data-reminder-inbox]')");
+      await evaluate("document.querySelector('[data-reminder-inbox]').click()");
+      await wait("!!document.querySelector('input[name=description]')");
+      if (replacement) {
+        await edit("Temporary edit");
+        await edit(expected);
+        await edit(expectedDate, "mealDate");
+      }
+      await evaluate("window.release(); window.mockHold = false");
+      await wait("window.mockCompleted === 1");
+      await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
+      await wait("!!document.querySelector('[data-reminder-inbox]')");
+      await evaluate("document.querySelector('[data-reminder-inbox]').click()");
+      await wait("!!document.querySelector('input[name=description]')");
+      expect(await evaluate("document.querySelector('input[name=description]').value")).toBe(expected);
+      expect(await evaluate("document.querySelector('input[name=mealDate]').value")).toBe(expectedDate);
+    }
+    await evaluate("history.pushState({}, '', '/friends/anonymous/reminders'); dispatchEvent(new PopStateEvent('popstate'))");
+    await wait("document.body.textContent.includes('Reminders unavailable')");
+    expect(await evaluate("window.mockCalls.some(c => c.path.includes('/friendships/anonymous/split-reminders'))")).toBe(false);
+    expect(await evaluate("!!document.querySelector('form[aria-label=\"Send split reminder\"]')")).toBe(false);
+    await command("Page.navigate", { url: `${server.resolvedUrls!.local[0]}scripts/__fixtures__/split-reminders.html?draft-isolation` });
+    await wait("!![...document.querySelectorAll('button')].find(b => b.textContent === 'Switch profile')");
+    await edit("Profile A draft");
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch profile').click()");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("");
+    await edit("Profile B draft");
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch friend').click()");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("");
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch friend').click()");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Profile B draft");
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch profile').click()");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Profile A draft");
+    await enter();
+    await wait("document.body.textContent.includes('Split reminder sent.')");
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch profile').click()");
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Switch profile').click()");
+    expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("");
   } finally {
     socket?.close();
     browser?.kill();

@@ -1,4 +1,4 @@
-import { Activity, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useFriendship } from "@/hooks/useApi";
 import { AvatarCircle } from "@/components/AvatarCircle";
@@ -25,7 +25,13 @@ const formatDate = (date: string) =>
   });
 
 export default function FriendDetailPage() {
-  const { friendId } = useParams<{ friendId: string }>();
+  return <FriendDetailPageContent />;
+}
+
+function FriendDetailPageContent() {
+  const { friendId, "*": subpage } = useParams<{ friendId: string; "*": string }>();
+  const reminderPage = subpage === "reminders";
+  const wasReminderPage = useRef(reminderPage);
   const navigate = useNavigate();
   const {
     data: friendship,
@@ -33,6 +39,12 @@ export default function FriendDetailPage() {
     error,
     isError,
   } = useFriendship(friendId || "");
+  useEffect(() => {
+    if (wasReminderPage.current && !reminderPage && friendship) {
+      document.querySelector<HTMLElement>("[data-reminder-inbox]")?.focus();
+    }
+    wasReminderPage.current = reminderPage;
+  }, [reminderPage, friendship]);
   const [transactionOpen, setTransactionOpen] = useState(false);
   const [associateOpen, setAssociateOpen] = useState(false);
   const [transferMethodsOpen, setTransferMethodsOpen] = useState(false);
@@ -67,6 +79,8 @@ export default function FriendDetailPage() {
     );
   }
 
+  if (reminderPage) return <FriendSplitReminders key={friendId} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} page />;
+
   return (
     <div className="space-y-6 animate-fade-up">
       {/* Back Link */}
@@ -81,15 +95,16 @@ export default function FriendDetailPage() {
       {/* Friend Header */}
       <Card className="border-border/50">
         <CardContent className="p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="flex flex-wrap items-start gap-4">
             <AvatarCircle
               name={friendship.friend.name}
               imageUrl={friendship.friend.avatar}
               size="xl"
+              className="shrink-0"
             />
-            <div className="flex-1">
-              <div className="flex items-center gap-2 mb-1">
-                <h1 className="text-2xl font-display font-bold">
+            <div className="min-w-0 flex-1 basis-48">
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <h1 className="min-w-0 break-words text-2xl font-display font-bold">
                   {friendship.friend.name}
                 </h1>
                 <Activity
@@ -109,7 +124,7 @@ export default function FriendDetailPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="mt-2"
+                  className="mt-2 min-h-11"
                   onClick={() => setAssociateOpen(true)}
                 >
                   <Link2 className="h-4 w-4 mr-2" />
@@ -126,7 +141,7 @@ export default function FriendDetailPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="mt-2 ml-2"
+                  className="mt-2 ml-2 min-h-11"
                   onClick={async () => {
                     try {
                       const result = await shareFriendProfile(
@@ -153,62 +168,19 @@ export default function FriendDetailPage() {
                 </Button>
               </Activity>
             </div>
-            <Activity mode={hasMultipleCurrencies ? "hidden" : "visible"}>
-              <div className="flex flex-col sm:items-end gap-2 w-full sm:w-auto">
-                <AmountDisplay
-                  amount={balance}
-                  currency={activeCurrency}
-                  size="lg"
-                  showLabel
-                />
-                <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-                  <Button
-                    variant="outline"
-                    className="w-full sm:w-auto"
-                    onClick={() => setTransferMethodsOpen(true)}
-                  >
-                    <CreditCard className="h-4 w-4 mr-2" />
-                    Transfer Methods
-                  </Button>
-                  <Button
-                    className="w-full sm:w-auto"
-                    onClick={() => setTransactionOpen(true)}
-                  >
-                    <Plus className="h-4 w-4 mr-2" />
-                    Record Transaction
-                  </Button>
-                </div>
-              </div>
-            </Activity>
-            <Activity mode={hasMultipleCurrencies ? "visible" : "hidden"}>
-              <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto sm:items-center">
-                <Button
-                  variant="outline"
-                  className="w-full sm:w-auto"
-                  onClick={() => setTransferMethodsOpen(true)}
-                >
-                  <CreditCard className="h-4 w-4 mr-2" />
-                  Transfer Methods
-                </Button>
-                <Button
-                  className="w-full sm:w-auto"
-                  onClick={() => setTransactionOpen(true)}
-                >
-                  <Plus className="h-4 w-4 mr-2" />
-                  Record Transaction
-                </Button>
-              </div>
-            </Activity>
+            <div className="flex flex-wrap items-center gap-2">
+              {!hasMultipleCurrencies && <AmountDisplay amount={balance} currency={activeCurrency} size="lg" showLabel />}
+              <Button className="min-h-11" onClick={() => setTransactionOpen(true)}>
+                <Plus className="h-4 w-4 mr-2" /> Record Transaction
+              </Button>
+              <FriendSplitReminders key={friendId} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} />
+              <Button variant="outline" className="min-h-11" onClick={() => setTransferMethodsOpen(true)}>
+                <CreditCard className="h-4 w-4 mr-2" /> Transfer Methods
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>
-
-      <FriendSplitReminders
-        key={friendId}
-        friendshipId={friendId}
-        friendProfileId={friendship.friend.profileId}
-        anonymous={friendship.friend.type === "ANON"}
-      />
 
       <FriendBalanceSection
         balancesPerCurrency={balancesPerCurrency}

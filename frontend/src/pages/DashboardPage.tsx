@@ -12,6 +12,10 @@ import { useDebtSummary } from "@/hooks/useApi";
 import CurrencyBalanceSummary from "@/components/CurrencyBalanceSummary";
 
 export default function DashboardPage() {
+  return <DashboardPageContent />;
+}
+
+function DashboardPageContent() {
   const { user } = useAuth();
   const { data: debtSummary, isLoading, isError } = useDebtSummary();
 
@@ -29,25 +33,25 @@ export default function DashboardPage() {
   return (
     <div className="space-y-8 animate-fade-up">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-display font-bold break-words">
             {greeting}, {user?.name?.split(" ")[0]}
           </h1>
           <p className="text-muted-foreground mt-1">
             Here's your financial overview
           </p>
         </div>
-        <div className="hidden sm:flex gap-2">
-          <Button variant="outline" onClick={() => setTransactionOpen(true)}>
+        <div className="hidden sm:flex flex-wrap gap-2">
+          <Button className="min-h-11" variant="outline" onClick={() => setTransactionOpen(true)}>
             <Plus className="h-4 w-4 mr-2" />
             Record Transaction
           </Button>
-          <Button variant="outline" onClick={() => setAddFriendModalOpen(true)}>
+          <Button className="min-h-11" variant="outline" onClick={() => setAddFriendModalOpen(true)}>
             <Users className="h-4 w-4 mr-2" />
             Add Friend
           </Button>
-          <Button variant="premium" onClick={() => setExpenseModalOpen(true)}>
+          <Button className="min-h-11" variant="premium" onClick={() => setExpenseModalOpen(true)}>
             <Plus className="h-4 w-4 mr-2" />
             New Expense
           </Button>

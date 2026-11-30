@@ -46,9 +46,10 @@ export function SplitReminderForm({ onSend, draftKey }: Readonly<{
     setError("");
     setSuccess(false);
     try {
+      const submittedDraft = draftKey ? drafts.get(draftKey) : undefined;
       await onSend(submission.current.data);
       submission.current = null;
-      if (draftKey) drafts.delete(draftKey);
+      if (draftKey && drafts.get(draftKey) === submittedDraft) drafts.delete(draftKey);
       setDescription("");
       setMealDate("");
       setSuccess(true);

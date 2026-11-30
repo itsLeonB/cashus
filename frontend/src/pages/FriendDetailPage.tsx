@@ -1,5 +1,4 @@
-import { Activity, useState } from "react";
-import { PrototypeGate } from "@/pages/prototypes/CompactInboxPrototype";
+import { Activity, useEffect, useRef, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useFriendship } from "@/hooks/useApi";
 import { AvatarCircle } from "@/components/AvatarCircle";
@@ -26,11 +25,13 @@ const formatDate = (date: string) =>
   });
 
 export default function FriendDetailPage() {
-  return <PrototypeGate page="friend"><FriendDetailPageContent /></PrototypeGate>;
+  return <FriendDetailPageContent />;
 }
 
 function FriendDetailPageContent() {
-  const { friendId } = useParams<{ friendId: string }>();
+  const { friendId, "*": subpage } = useParams<{ friendId: string; "*": string }>();
+  const reminderPage = subpage === "reminders";
+  const wasReminderPage = useRef(reminderPage);
   const navigate = useNavigate();
   const {
     data: friendship,
@@ -38,6 +39,12 @@ function FriendDetailPageContent() {
     error,
     isError,
   } = useFriendship(friendId || "");
+  useEffect(() => {
+    if (wasReminderPage.current && !reminderPage && friendship) {
+      document.querySelector<HTMLElement>("[data-reminder-inbox]")?.focus();
+    }
+    wasReminderPage.current = reminderPage;
+  }, [reminderPage, friendship]);
   const [transactionOpen, setTransactionOpen] = useState(false);
   const [associateOpen, setAssociateOpen] = useState(false);
   const [transferMethodsOpen, setTransferMethodsOpen] = useState(false);
@@ -71,6 +78,8 @@ function FriendDetailPageContent() {
       </div>
     );
   }
+
+  if (reminderPage) return <FriendSplitReminders key={friendId} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} page />;
 
   return (
     <div className="space-y-6 animate-fade-up">
@@ -158,6 +167,7 @@ function FriendDetailPageContent() {
                 </Button>
               </Activity>
             </div>
+            <FriendSplitReminders key={friendId} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} />
             <Activity mode={hasMultipleCurrencies ? "hidden" : "visible"}>
               <div className="flex flex-col sm:items-end gap-2 w-full sm:w-auto">
                 <AmountDisplay
@@ -207,13 +217,6 @@ function FriendDetailPageContent() {
           </div>
         </CardContent>
       </Card>
-
-      <FriendSplitReminders
-        key={friendId}
-        friendshipId={friendId}
-        friendProfileId={friendship.friend.profileId}
-        anonymous={friendship.friend.type === "ANON"}
-      />
 
       <FriendBalanceSection
         balancesPerCurrency={balancesPerCurrency}

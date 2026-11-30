@@ -1,4 +1,6 @@
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
+import { SplitReminderForm } from "@/components/SplitReminderForm";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
@@ -7,6 +9,17 @@ import FriendDetailPage from "@/pages/FriendDetailPage";
 // Exercise the real query hooks and API client; only the HTTP boundary is fake.
 Object.assign(window, { calls: [], requests: [], fail: true, failureStatus: 500, hold: false, release: () => {} });
 let reminders = [];
+function DraftIsolationFixture() {
+  const [profile, setProfile] = useState("profile-a");
+  const [friend, setFriend] = useState("friend-a");
+  const key = JSON.stringify([profile, friend]);
+  return <>
+    <button onClick={() => setProfile(profile === "profile-a" ? "profile-b" : "profile-a")}>Switch profile</button>
+    <button onClick={() => setFriend(friend === "friend-a" ? "friend-b" : "friend-a")}>Switch friend</button>
+    <SplitReminderForm key={key} draftKey={key} onSend={async () => {}} />
+  </>;
+}
+
 window.fetch = async (_url, init) => {
   const path = new URL(String(_url), location.origin).pathname;
   const method = init?.method ?? "GET";
@@ -29,9 +42,9 @@ window.fetch = async (_url, init) => {
   return Response.json(String(_url).includes('split-reminders') ? reminders : []);
 };
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+  location.search === "?draft-isolation" ? <DraftIsolationFixture /> : <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
     <AuthProvider><MemoryRouter initialEntries={["/friends/friendship"]}>
-      <Routes><Route path="/friends/:friendId" element={<FriendDetailPage />} /></Routes>
+      <Routes><Route path="/friends/:friendId/*" element={<FriendDetailPage />} /></Routes>
     </MemoryRouter></AuthProvider>
   </QueryClientProvider>,
 );

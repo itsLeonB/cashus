@@ -5,11 +5,17 @@ import { Label } from "@/components/ui/label";
 import { getApiErrorMessage } from "@/lib/api/errors";
 import type { SendSplitReminder } from "@/lib/api/split-reminders";
 
-export function SplitReminderForm({ onSend }: Readonly<{
+const drafts = new Map<string, { description: string; mealDate: string }>();
+
+export function SplitReminderForm({ onSend, draftKey }: Readonly<{
   onSend: (data: SendSplitReminder) => Promise<void>;
+  draftKey?: string;
 }>) {
-  const [description, setDescription] = useState("");
-  const [mealDate, setMealDate] = useState("");
+  const [description, setDescription] = useState(() => drafts.get(draftKey ?? "")?.description ?? "");
+  const [mealDate, setMealDate] = useState(() => drafts.get(draftKey ?? "")?.mealDate ?? "");
+  const saveDraft = (description: string, mealDate: string) => {
+    if (draftKey) drafts.set(draftKey, { description, mealDate });
+  };
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
@@ -42,6 +48,7 @@ export function SplitReminderForm({ onSend }: Readonly<{
     try {
       await onSend(submission.current.data);
       submission.current = null;
+      if (draftKey) drafts.delete(draftKey);
       setDescription("");
       setMealDate("");
       setSuccess(true);
@@ -55,10 +62,10 @@ export function SplitReminderForm({ onSend }: Readonly<{
     <fieldset disabled={pending} className="space-y-3">
       <div><Label htmlFor="split-description">Meal description</Label>
         <Input id="split-description" name="description" required value={description}
-          aria-describedby="split-error" onChange={(event) => { setDescription(event.target.value); setError(""); }} /></div>
+          aria-describedby="split-error" onChange={(event) => { setDescription(event.target.value); saveDraft(event.target.value, mealDate); setError(""); }} /></div>
       <div><Label htmlFor="split-meal-date">Meal date (optional)</Label>
         <Input id="split-meal-date" name="mealDate" type="date" min="0001-01-01" max="9999-12-31"
-          aria-describedby="split-error" value={mealDate} onChange={(event) => { setMealDate(event.target.value); setError(""); }} /></div>
+          aria-describedby="split-error" value={mealDate} onChange={(event) => { setMealDate(event.target.value); saveDraft(description, event.target.value); setError(""); }} /></div>
       <Button type="submit">{pending ? "Sending…" : "Send split reminder"}</Button>
     </fieldset>
     <p id="split-error" role="alert">{error}</p>

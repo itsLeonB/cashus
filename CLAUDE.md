@@ -43,11 +43,11 @@ Each component keeps its own build/test commands and conventions in its own `CLA
 
 ## Post-implementation review
 
-After `backend-agent` or `frontend-agent` finishes *implementing* something (not for pure exploration/read-only tasks), the orchestrator dispatches one code-review subagent per component that was actually changed — e.g. `pr-review-toolkit:code-reviewer`, prompted to look only at the diff under that component's directory.
+After all production implementation steps for a feature are complete, the orchestrator dispatches one code-review subagent per changed component — e.g. `pr-review-toolkit:code-reviewer` — to review its full production diff.
 
 **Escape hatch for small direct changes**: if the orchestrator implemented the change directly (no subagent dispatch), skip this by default — passing verification commands plus your own read of the diff is the bar. Dispatch a review anyway if you're unsure about a specific piece of it; that's a judgment call, not a fixed threshold.
 
-1. **One review pass per component, ever, per feature.** Never re-dispatch the reviewer after fixes are applied to check its own fixes — that's how review↔fix loops become endless. One review, one fix pass, done.
+1. **One production review per changed component, followed by one fix pass.** Prototype reviews do not count. Verify fixes with tests and the orchestrator's diff inspection; do not re-dispatch the reviewer to check those fixes.
 2. **Findings go to the implementation subagent, not the orchestrator.** It wrote the code — it's the one that fixes or consciously dismisses each finding. The orchestrator doesn't triage findings itself.
 3. **Doubt escalates to the orchestrator, not back to the reviewer.** If the implementation subagent disagrees with a finding, or isn't sure whether applying it is correct, it stops and reports the specific finding + its concern to the orchestrator instead of re-arguing with the reviewer or guessing. The orchestrator decides, then tells the implementation subagent how to proceed.
 4. For a cross-cutting feature, this happens independently for each side after both implementation subagents return from their worktrees — same one-shot rule, once per component, not once for the whole feature.

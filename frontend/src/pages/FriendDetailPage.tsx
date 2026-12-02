@@ -88,8 +88,8 @@ function FriendDetailPageContent() {
       {/* Friend Header */}
       <Card className="border-border/50">
         <CardContent className="@container p-4 sm:p-6">
-          <div className="grid min-w-0 grid-cols-1 items-center gap-4 @min-[22rem]:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="flex min-w-0 items-center gap-4">
+          <div className={friendship.friend.type === "ANON" ? "grid min-w-0 grid-cols-1 items-center gap-4 @min-[22rem]:grid-cols-[minmax(0,1fr)_auto]" : "flex min-w-0 flex-wrap items-center gap-2"}>
+            <div className="flex min-w-0 flex-1 basis-36 items-center gap-4">
               <AvatarCircle
                 name={friendship.friend.name}
                 imageUrl={friendship.friend.avatar}
@@ -112,13 +112,13 @@ function FriendDetailPageContent() {
               </div>
             </div>
             {!hasMultipleCurrencies && (
-              <div className="min-w-0 max-w-full justify-self-end text-right [overflow-wrap:anywhere]">
+              <div className="ms-auto min-w-0 max-w-full shrink-0 justify-self-end text-right [overflow-wrap:anywhere]">
                 <AmountDisplay amount={balance} currency={activeCurrency} size="lg" showLabel />
               </div>
             )}
           </div>
-          <div className="mt-6 flex flex-wrap items-center gap-4">
-            <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center justify-end gap-2">
+          <div className={friendship.friend.type === "ANON" ? "mt-6 flex flex-wrap items-center gap-4" : "mt-6 flex flex-wrap items-center justify-end gap-2"}>
+            <div className={friendship.friend.type === "ANON" ? "flex min-w-0 flex-1 basis-56 flex-wrap items-center justify-end gap-2" : "flex min-w-0 flex-wrap items-center justify-end gap-2"}>
               <Activity
                 mode={friendship.friend.type === "ANON" ? "visible" : "hidden"}
               >
@@ -170,13 +170,14 @@ function FriendDetailPageContent() {
               </Activity>
               <FriendSplitReminders key={friendId} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} />
               <Activity mode={friendship.friend.type === "ANON" ? "hidden" : "visible"}>
-                <Button variant="outline" className="min-h-11" onClick={() => setTransferMethodsOpen(true)}>
-                  <CreditCard className="h-4 w-4 mr-2" /> Transfer Methods
+                <Button variant="outline" aria-label="Transfer Methods" className="min-h-11 min-w-11 px-3 @min-[36rem]:px-4" onClick={() => setTransferMethodsOpen(true)}>
+                  <CreditCard aria-hidden="true" />
+                  <span className="hidden @min-[36rem]:inline">Transfer Methods</span>
                 </Button>
               </Activity>
             </div>
-            <Button className="min-h-11 w-full sm:ms-auto sm:w-auto sm:shrink-0" onClick={() => setTransactionOpen(true)}>
-              <Plus className="h-4 w-4 mr-2" /> Record Transaction
+            <Button className={friendship.friend.type === "ANON" ? "min-h-11 w-full sm:ms-auto sm:w-auto sm:shrink-0" : "min-h-11 min-w-11 flex-1 basis-48 whitespace-normal @min-[36rem]:ms-auto @min-[36rem]:flex-none"} onClick={() => setTransactionOpen(true)}>
+              <Plus className="h-4 w-4 mr-2" aria-hidden="true" /> Record Transaction
             </Button>
           </div>
         </CardContent>

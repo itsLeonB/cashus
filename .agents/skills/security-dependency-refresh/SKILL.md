@@ -90,9 +90,10 @@ remaining HIGH/CRITICAL findings, or the handoff clearly states its blockers.
 
 ## 5. Open the PR and hand off
 
-Open one combined PR with the source checklist, pinned snapshot, version changes,
-breaking-change notes, finding-to-fix record, and verification evidence. Use draft
-status while blockers remain. Run the repository's required review process and
+Use the `/pr` skill to write the combined PR body before opening the PR. Include
+the source checklist, pinned snapshot, version changes, breaking-change notes,
+finding-to-fix record, and verification evidence in its template or linked PR
+comments. Use draft status while blockers remain. Run the repository's required review process and
 fix accepted findings; rerun affected checks after fixes.
 
 After the combined PR opens, confirm that its commits include each source PR's

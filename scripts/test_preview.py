@@ -1,0 +1,342 @@
+"""Offline checks at the preview CLI and HTTP boundaries."""
+
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import ssl
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import urllib.error
+import urllib.request
+
+import preview
+
+SCRIPT = Path(__file__).with_name("preview.py")
+VAPID_PUBLIC_KEY = "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+
+
+class PreviewCLITest(unittest.TestCase):
+    def test_check_rejects_management_credentials_in_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps({"runtime": {"DOKPLOY_TOKEN": "do-not-print-this"}}))
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "check", "--config", str(path)],
+                text=True, capture_output=True, timeout=10,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Unsupported runtime key: DOKPLOY_TOKEN", result.stderr)
+        self.assertNotIn("do-not-print-this", result.stdout + result.stderr)
+
+    def test_partial_destroy_retry_keeps_backend_locking_and_hides_provider_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            (root / "infra/preview").mkdir(parents=True)
+            for name in ("preview.py", "dokploy_diagnostics.py"):
+                shutil.copyfile(SCRIPT.with_name(name), root / "scripts" / name)
+            record = root / "calls.jsonl"
+            binary = root / "tofu"
+            binary.write_text('''#!/usr/bin/python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if args and args[0].startswith("-chdir="): args.pop(0)
+command = args[0]
+if command == "version":
+ print(json.dumps({"terraform_version": "1.12.12"})); sys.exit(0)
+entry = {"command": command, "has_cli_args": "TF_CLI_ARGS" in os.environ,
+ "has_discovery_token": "INFISICAL_TOKEN" in os.environ,
+ "has_access_secret": "CF_CLIENT_SECRET" in os.environ,
+ "has_encryption": "passphrase" in os.environ.get("TF_ENCRYPTION", "")}
+if command == "init":
+ entry["backend"] = json.loads(pathlib.Path(next(a.split("=",1)[1] for a in args if a.startswith("-backend-config="))).read_text())
+with open(os.environ["PREVIEW_TEST_RECORD"], "a") as f: f.write(json.dumps(entry)+"\\n")
+if command == "show":
+ print(json.dumps({"resource_changes": [{"mode":"managed", "type":"neon_branch", "address":"neon_branch.preview", "change":{"actions":["delete"]}}]}))
+if command == "apply":
+ print("synthetic-provider-secret", file=sys.stderr); sys.exit(1)
+''')
+            binary.chmod(0o700)
+            env = dict(os.environ, TOFU=str(binary), PREVIEW_TEST_RECORD=str(record),
+                       DOKPLOY_HOST="https://127.0.0.1:9", DOKPLOY_TOKEN="upstream-key",
+                       CF_CLIENT_ID="access-id", CF_CLIENT_SECRET="access-secret",
+                       R2_ACCESS_KEY_ID="r2-id", R2_SECRET_ACCESS_KEY="r2-secret",
+                       NEON_API_KEY="neon-key", VERCEL_API_TOKEN="vercel-key", CLOUDFLARE_API_TOKEN="cf-key",
+                       INFISICAL_TOKEN="discovery-key", TF_CLI_ARGS="-lock=false",
+                       CASHUS_PREVIEW_STATE_KEY="test-only-recoverable-key-1234567890")
+            config_data = json.loads((SCRIPT.parent.parent / "infra/preview/config.example.json").read_text())
+            config_data["settings"]["base_domain"] = "preview.example.test"
+            config = root / "config.json"
+            config.write_text(json.dumps(config_data))
+            for _ in range(2):
+                result = subprocess.run([sys.executable, str(root / "scripts/preview.py"), "destroy", "--pr", "123", "--confirm-pr", "123", "--config", str(config)],
+                                        env=env, text=True, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("remote state retained", result.stderr)
+                self.assertNotIn("synthetic-provider-secret", result.stdout + result.stderr)
+            calls = [json.loads(line) for line in record.read_text().splitlines()]
+            backends = [call["backend"] for call in calls if call["command"] == "init"]
+            self.assertEqual(len(backends), 2)
+            self.assertTrue(all(b["use_lockfile"] for b in backends))
+            self.assertTrue(all(b["key"] == "previews/pr-123/terraform.tfstate" for b in backends))
+            self.assertTrue(all(call["has_encryption"] for call in calls))
+            self.assertFalse(any(call["has_cli_args"] or call["has_discovery_token"] or call["has_access_secret"] for call in calls))
+            self.assertTrue((root / ".preview/pr-123").is_dir())
+
+
+class InputBoundaryTest(unittest.TestCase):
+    def test_production_secrets_never_cross_the_input_boundary(self):
+        config = {"runtime": {"MAIL_SENDER_NAME": "Cashus Preview"}, "frontend": {}}
+        defaults = {"APP_TIMEOUT": "10s", "DB_PASSWORD": "production-password", "AUTH_SECRET_KEY": "production-signing-key"}
+        keys = sorted(preview.REQUIRED_SECRETS | {"APP_TIMEOUT", "EXTRA_PREVIEW_KEY"})
+        inputs = preview.preview_inputs(config, defaults, keys)
+        self.assertEqual(inputs["runtime_defaults"], {"APP_TIMEOUT": "10s", "MAIL_SENDER_NAME": "Cashus Preview"})
+        self.assertEqual(inputs["preview_keys"], keys)
+        text = json.dumps(inputs)
+        self.assertNotIn("production-password", text)
+        self.assertNotIn("production-signing-key", text)
+
+    def test_missing_duplicate_and_management_keys_fail_closed(self):
+        cases = [[], sorted(preview.REQUIRED_SECRETS) + ["DB_PASSWORD"],
+                 sorted(preview.REQUIRED_SECRETS | {"DOKPLOY_TOKEN"}),
+                 sorted(preview.REQUIRED_SECRETS | {"AWS_SECRET_ACCESS_KEY"})]
+        for keys in cases:
+            with self.subTest(keys=keys), self.assertRaises(preview.PreviewError):
+                preview.preview_inputs({}, {}, keys)
+
+    def test_example_contains_no_real_deployment_values(self):
+        config = preview.load_config(SCRIPT.parent.parent / "infra/preview/config.example.json")
+        for key, value in config["settings"].items():
+            self.assertTrue("REPLACE" in value, f"Example must use a placeholder for {key}.")
+        for key in ("production_environment_id", "production_application_id", "r2_account_id", "state_bucket"):
+            self.assertTrue("REPLACE" in config[key], f"Example must use a placeholder for {key}.")
+        for key in ("project_id", "environment", "path"):
+            self.assertTrue("REPLACE" in config["infisical"][key], f"Example must use an Infisical {key} placeholder.")
+        self.assertEqual(config["infisical"]["site_url"], "https://infisical.example.test")
+
+    def test_public_key_parser_rejects_private_material_and_normalizes_padding(self):
+        for value in ("not-a-public-key", "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=", ""):
+            inputs = {"runtime_defaults": {"PUSH_VAPID_PUBLIC_KEY": value}, "preview_keys": []}
+            with self.subTest(value=value), self.assertRaises(preview.PreviewError) as caught:
+                preview.resolve_vapid_public_key({}, inputs)
+            if value:
+                self.assertNotIn(value, str(caught.exception))
+        inputs = {"runtime_defaults": {"PUSH_VAPID_PUBLIC_KEY": VAPID_PUBLIC_KEY + "="}, "preview_keys": []}
+        self.assertEqual(preview.resolve_vapid_public_key({}, inputs), VAPID_PUBLIC_KEY)
+
+
+class PlanBoundaryTest(unittest.TestCase):
+    def test_update_refuses_database_replacement(self):
+        plan = {"resource_changes": [{"mode": "managed", "type": "neon_branch", "address": "neon_branch.preview", "change": {"actions": ["delete", "create"]}}]}
+        with self.assertRaisesRegex(preview.PreviewError, "Refusing replacement"):
+            preview.check_plan(plan)
+        self.assertEqual(preview.check_plan(plan, destroying=True)[0]["actions"], ["delete", "create"])
+
+    def test_retry_marker_replacement_does_not_allow_app_or_storage_replacement(self):
+        for address, kind, allowed in [("terraform_data.backend_retry[0]", "terraform_data", True),
+                                       ('dokploy_application.workload["api"]', "dokploy_application", False),
+                                       ("terraform_data.nats_volume", "terraform_data", False)]:
+            plan = {"resource_changes": [{"mode": "managed", "type": kind, "address": address, "change": {"actions": ["delete", "create"]}}]}
+            with self.subTest(address=address):
+                if allowed:
+                    self.assertEqual(len(preview.check_plan(plan)), 1)
+                else:
+                    with self.assertRaises(preview.PreviewError):
+                        preview.check_plan(plan)
+
+    def test_frontend_replacement_is_allowed(self):
+        plan = {"resource_changes": [{"mode": "managed", "type": "vercel_deployment", "address": "vercel_deployment.preview", "change": {"actions": ["create", "delete"]}}]}
+        self.assertEqual(len(preview.check_plan(plan)), 1)
+
+    def test_permanent_resources_and_data_sources_are_forbidden(self):
+        for mode, kind in [("managed", "dokploy_project"), ("data", "dokploy_application")]:
+            with self.subTest(mode=mode), self.assertRaises(preview.PreviewError):
+                preview.check_plan({"resource_changes": [{"mode": mode, "type": kind, "address": "forbidden", "change": {"actions": ["read"]}}]})
+
+
+class ProxyTest(unittest.TestCase):
+    def test_proxy_requires_its_own_key_before_any_upstream_request(self):
+        credentials = {"DOKPLOY_TOKEN": "upstream-secret"}
+        with preview.dokploy_proxy("https://127.0.0.1:9", credentials) as (endpoint, key):
+            self.assertNotEqual(key, credentials["DOKPLOY_TOKEN"])
+            request = urllib.request.Request(endpoint + "/api/project.all", headers={"x-api-key": "wrong"})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(request, timeout=2)
+            self.assertEqual(caught.exception.code, 403)
+
+
+class HTTPSBoundaryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.cert = Path(cls.directory.name) / "cert.pem"
+        key = Path(cls.directory.name) / "key.pem"
+        subprocess.run(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-keyout", str(key), "-out", str(cls.cert), "-subj", "/CN=127.0.0.1",
+                        "-addext", "subjectAltName=IP:127.0.0.1"], check=True, capture_output=True)
+        cls.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        cls.tls.load_cert_chain(cls.cert, key)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.directory.cleanup()
+
+    @contextmanager
+    def upstream(self, replies):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                headers = dict(self.headers)
+                if hasattr(self, "requested_id"):
+                    headers["Test-Application-Id"] = self.requested_id
+                requests.append((self.path, headers))
+                route = self.path.split("?", 1)[0]
+                status, payload = replies[self.path] if self.path in replies else replies[route]
+                if callable(payload):
+                    payload = payload()
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", "https://must-not-follow.example.test/")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.requested_id = json.loads(body).get("applicationId", "")
+                self.do_GET()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.socket = self.tls.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch.dict(os.environ, {"SSL_CERT_FILE": str(self.cert), "CURL_CA_BUNDLE": str(self.cert)}):
+                yield f"https://127.0.0.1:{server.server_port}", requests
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_proxy_adds_access_headers_but_not_the_loopback_key(self):
+        with self.upstream({"/api/project.all": (200, [])}) as (origin, requests):
+            credentials = {"DOKPLOY_TOKEN": "upstream-key", "CF_CLIENT_ID": "access-id", "CF_CLIENT_SECRET": "access-secret"}
+            with preview.dokploy_proxy(origin, credentials) as (endpoint, key):
+                self.assertEqual(preview.dokploy_call(endpoint, key, "project.all"), [])
+        headers = {k.lower(): v for k, v in requests[0][1].items()}
+        self.assertEqual(headers["x-api-key"], "upstream-key")
+        self.assertEqual(headers["cf-access-client-id"], "access-id")
+        self.assertEqual(headers["cf-access-client-secret"], "access-secret")
+        self.assertNotIn(key, json.dumps(requests))
+
+    def test_proxy_blocks_redirects_and_does_not_forward_error_details(self):
+        for status in (302, 500):
+            with self.subTest(status=status), self.upstream({"/api/project.all": (status, {"secret": "must-not-print"})}) as (origin, requests):
+                with preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                    with self.assertRaises(preview.PreviewError) as caught:
+                        preview.dokploy_call(endpoint, key, "project.all")
+                    self.assertNotIn("must-not-print", str(caught.exception))
+                self.assertEqual(len(requests), 1)
+
+    def test_same_revision_redeploy_requests_all_owned_backends_together(self):
+        barrier = threading.Barrier(3)
+
+        def acknowledge():
+            barrier.wait(timeout=5)
+            return None
+
+        apps = {role: "id-" + role for role in ("api", "worker", "migrator")}
+        replies = {"/api/application.deploy": (200, acknowledge)}
+        for role, app_id in apps.items():
+            replies["/api/application.one?applicationId=" + app_id] = (200, {
+                "applicationId": app_id, "environmentId": "owned-env", "name": role,
+                "branch": "feature/test", "applicationStatus": "error" if role == "api" else "done"})
+        with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+            preview.redeploy_apps(apps, "owned-env", "feature/test", endpoint, key)
+        submitted = [headers["Test-Application-Id"] for path, headers in requests if path == "/api/application.deploy"]
+        self.assertCountEqual(submitted, apps.values())
+
+    def test_redeploy_checks_every_owner_before_submitting_any_request(self):
+        apps = {role: "id-" + role for role in ("api", "worker", "migrator")}
+        replies = {}
+        for role, app_id in apps.items():
+            replies["/api/application.one?applicationId=" + app_id] = (200, {
+                "applicationId": app_id, "environmentId": "foreign-env" if role == "worker" else "owned-env",
+                "name": role, "branch": "feature/test"})
+        with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+            with self.assertRaisesRegex(preview.PreviewError, "does not match"):
+                preview.redeploy_apps(apps, "owned-env", "feature/test", endpoint, key)
+        self.assertFalse(any(path == "/api/application.deploy" for path, _ in requests))
+
+    def test_nats_start_checks_runtime_health_not_just_green_deployment(self):
+        replies = {
+            "/api/application.deploy": (200, None),
+            "/api/application.one": (200, {"applicationId": "nats-app", "appName": "owned-nats", "applicationStatus": "done"}),
+            "/api/docker.getServiceContainersByAppName": (200, [{"containerId": "task"}]),
+            "/api/docker.getConfig?containerId=task": (200, {"ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
+            "/api/docker.getConfig?containerId=service": (200, {"ID": "service", "Spec": {"Name": "owned-nats"}}),
+            "/api/docker.getConfig?containerId=container": (200, {"ID": "container", "State": {"Running": True, "Health": {"Status": "healthy"}}}),
+        }
+        with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+            env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID="nats-app")
+            result = subprocess.run([sys.executable, str(SCRIPT), "internal-nats-start"], env=env, text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("/api/docker.getConfig?containerId=container", [path for path, _ in requests])
+
+    def test_effective_vapid_public_key_comes_from_the_preview_override(self):
+        replies = {"/api/v4/secrets/PUSH_VAPID_PUBLIC_KEY": (200, {"secret": {
+            "secretKey": "PUSH_VAPID_PUBLIC_KEY", "secretValueHidden": False, "secretValue": VAPID_PUBLIC_KEY}})}
+        with self.upstream(replies) as (origin, requests):
+            config = {"infisical": {"site_url": origin, "project_id": "preview", "environment": "staging", "path": "/"}}
+            inputs = {"runtime_defaults": {"PUSH_VAPID_PUBLIC_KEY": "stale-config-key"},
+                      "frontend_defaults": {"VITE_VAPID_PUBLIC_KEY": "stale-config-key"},
+                      "preview_keys": ["PUSH_VAPID_PUBLIC_KEY"]}
+            with patch.dict(os.environ, {"INFISICAL_TOKEN": "metadata-and-public-key-access"}):
+                self.assertEqual(preview.resolve_vapid_public_key(config, inputs), VAPID_PUBLIC_KEY)
+        self.assertEqual(len(requests), 1)
+        query = urllib.parse.parse_qs(requests[0][0].split("?", 1)[1])
+        self.assertEqual(query["viewSecretValue"], ["true"])
+        self.assertEqual(query["expandSecretReferences"], ["false"])
+        self.assertNotIn("PUSH_VAPID_PRIVATE_KEY", requests[0][0])
+
+    def test_discovery_requests_names_only_and_returns_every_preview_key(self):
+        replies = {}
+        with self.upstream(replies) as (origin, requests):
+            scope = {"site_url": origin, "project_id": "preview-project", "environment": "staging", "path": "/"}
+            config = {"settings": {"secret_provider": "cashus-preview", "dokploy_project_id": "cashus"}, "infisical": scope}
+            replies["/api/vaultProvider.all"] = (200, [{"name": "cashus-preview", "providerType": "infisical",
+                "config": {"siteUrl": origin, "projectId": "preview-project", "environmentSlug": "staging", "secretPath": "/"},
+                "assignments": [{"projectId": "cashus", "environmentId": None}]}])
+            names = sorted(preview.REQUIRED_SECRETS | {"EXTRA_PREVIEW_KEY"})
+            replies["/api/v4/secrets"] = (200, {"secrets": [{"secretKey": name, "secretValueHidden": True} for name in names]})
+            with patch.dict(os.environ, {"INFISICAL_TOKEN": "discovery-key"}), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                self.assertEqual(preview.discover_keys(config, endpoint, key), names)
+        query = urllib.parse.parse_qs(requests[-1][0].split("?", 1)[1])
+        self.assertEqual(query["viewSecretValue"], ["false"])
+        self.assertEqual(query["includeImports"], ["false"])
+        self.assertEqual(query["recursive"], ["false"])
+        self.assertEqual(query["environment"], ["staging"])
+
+    def test_production_defaults_are_filtered_before_returning(self):
+        project = {"projectId": "project", "env": "DB_PASSWORD=private-production-password\nAUTH_COOKIE_DOMAIN=api.cashus.online\nFLAG_SUBSCRIPTION_PURCHASE_ENABLED=false\nDB_USER=owner\nDB_NAME=cashus\nAPP_TIMEOUT=10s", "environments": [{"environmentId": "prod"}]}
+        env = "\n".join(f"{k}=${{{{project.{k}}}}}" for k in ["DB_PASSWORD", "AUTH_COOKIE_DOMAIN", "FLAG_SUBSCRIPTION_PURCHASE_ENABLED", "DB_USER", "DB_NAME", "APP_TIMEOUT"])
+        replies = {"/api/project.all": (200, [project]), "/api/application.one": (200, {"environmentId": "prod", "env": env})}
+        config = {"settings": {"dokploy_project_id": "project", "database_user": "owner", "database_name": "cashus"}, "production_environment_id": "prod", "production_application_id": "api"}
+        with self.upstream(replies) as (origin, _), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+            defaults = preview.production_defaults(config, endpoint, key)
+        self.assertEqual(defaults, {"APP_TIMEOUT": "10s", "FLAG_SUBSCRIPTION_PURCHASE_ENABLED": "false"})
+        self.assertNotIn("private-production-password", json.dumps(defaults))
+
+
+if __name__ == "__main__":
+    unittest.main()

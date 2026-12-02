@@ -19,7 +19,8 @@ Leave closed and unrelated PRs untouched.
 
 Read the source diffs and release notes. Map affected components, dependency
 manifests, lockfiles, image references, callers, and CI configuration.
-Start a source-PR checklist and a finding-to-fix record in versioned task notes.
+Keep the source-PR checklist and finding-to-fix record in local task notes;
+publish the evidence in the combined PR, outside the committed file tree.
 
 **Done:** every starting dependency PR has a pinned revision and an affected-file list.
 

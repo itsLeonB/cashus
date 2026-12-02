@@ -16,7 +16,7 @@ require (
 	github.com/go-playground/validator/v10 v10.30.3
 	github.com/google/uuid v1.6.0
 	github.com/google/wire v0.7.0
-	github.com/itsLeonB/ezutil/v2 v2.4.0
+	github.com/itsLeonB/ezutil/v2 v2.4.1-alpha.1
 	github.com/itsLeonB/ginkgo v0.6.1
 	github.com/itsLeonB/go-authkit v0.1.1
 	github.com/itsLeonB/go-crud v1.4.0

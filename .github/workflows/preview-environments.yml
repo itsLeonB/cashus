@@ -75,16 +75,16 @@ jobs:
 
       - name: Create Neon branch
         id: neon
-        uses: neondatabase/create-branch-action@v5
+        uses: neondatabase/create-branch-action@v6
         with:
           project_id: ${{ secrets.NEON_PROJECT_ID }}
-          parent: production
+          parent_branch: production
           branch_name: ${{ env.NEON_BRANCH_NAME }}
           api_key: ${{ secrets.NEON_API_KEY }}
           # Must already exist as a role/database on the `production`
           # branch (branching copies them); the action looks up their
           # connection details rather than creating new ones.
-          username: ${{ secrets.NEON_ROLE_NAME }}
+          role: ${{ secrets.NEON_ROLE_NAME }}
           database: ${{ secrets.NEON_DATABASE_NAME }}
 
       - name: Install Railway CLI
@@ -155,7 +155,7 @@ jobs:
           # redeploy step is needed once these are set.
           for service in cashback cashback-worker cashback-job; do
             railway variable set \
-              "DB_HOST=${{ steps.neon.outputs.host }}" \
+              "DB_HOST=${{ steps.neon.outputs.db_host }}" \
               "DB_PORT=5432" \
               "DB_USER=${{ secrets.NEON_ROLE_NAME }}" \
               "DB_PASSWORD=${{ steps.neon.outputs.password }}" \
@@ -235,7 +235,7 @@ jobs:
           echo "url=$deployment_url" >> "$GITHUB_OUTPUT"
 
       - name: Comment preview links on the PR
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const body = [

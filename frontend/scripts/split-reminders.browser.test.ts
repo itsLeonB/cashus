@@ -64,7 +64,7 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await command("Page.navigate", { url: `${server.resolvedUrls!.local[0]}scripts/__fixtures__/split-reminders.html` });
     await wait("!!document.querySelector('[data-reminder-inbox]')");
     expect(await evaluate("document.querySelector('h1').textContent.trim()")).toBe("Test Friend");
-    expect(await evaluate("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Transfer Methods') && b.getClientRects().length > 0)")).toBe(true);
+    expect(await evaluate("[...document.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === 'Transfer Methods' && b.getClientRects().length > 0)")).toBe(true);
     await evaluate("document.querySelector('[data-reminder-inbox]').click()");
     await wait("!!document.querySelector('input[name=description]')");
     expect(await evaluate("document.activeElement.textContent")).toBe("Split reminders");
@@ -149,7 +149,7 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
         }
         let data = [];
         if (path.endsWith('/profile')) data = {id:'me', name:'Me', email:'me@example.test', isOnboarded:true, homeCurrency:'IDR'};
-        else if (/\\/friendships\\/(friendship|second|anonymous)$/.test(path)) data = {friend:{profileId:'friend',name:'Test Friend',type:path.endsWith('/anonymous')?'ANON':'REAL',slug:'test-friend',createdAt:'2026-01-01T00:00:00Z'}, balancesPerCurrency:{IDR:{netBalance:'1000000'}}};
+        else if (/\\/friendships\\/(friendship|second|anonymous)$/.test(path)) data = {friend:{profileId:'friend',name:sessionStorage.getItem('mockFriendName') || 'Test Friend',type:path.endsWith('/anonymous')?'ANON':'REAL',slug:'test-friend',createdAt:'2026-01-01T00:00:00Z'}, balancesPerCurrency:JSON.parse(sessionStorage.getItem('mockBalances') || 'null') || {IDR:{netBalance:'1000000'}}};
         else if (path.endsWith('/split-reminders')) data = [{id:'a',senderProfileId:'friend',status:'OPEN',description:'Dinner',mealDate:null},{id:'b',senderProfileId:'me',status:'OPEN',description:'Lunch',mealDate:null}];
         return Response.json({data});
       };
@@ -164,7 +164,17 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
     await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
     await wait("!!document.querySelector('[data-reminder-inbox]')");
     await wait("document.activeElement.hasAttribute('data-reminder-inbox')");
-    for (const width of [452, 365, 239]) {
+    expect(await evaluate(`(() => {
+      const content = document.querySelector('h1').closest('.p-4');
+      content.style.width = '348px';
+      content.style.boxSizing = 'content-box';
+      const actions = [...content.querySelectorAll('button,a')].filter(a => a.getClientRects().length);
+      const rects = actions.map(a => a.getBoundingClientRect());
+      const result = actions.length === 3 && rects.every(r => r.width >= 43.9 && r.height >= 43.9 && Math.abs(r.top - rects[0].top) < 1);
+      content.style.width = ''; content.style.boxSizing = '';
+      return result;
+    })()`)).toBe(true);
+    for (const width of [452, 365, 348, 239]) {
       expect(await evaluate(`(() => {
         const content = document.querySelector('h1').closest('.p-4');
         content.style.width = '${width}' + 'px';
@@ -177,7 +187,7 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
         const lastAction = [...secondary.querySelectorAll('button,a')].filter(action => action.getClientRects().length > 0).at(-1);
         const aligned = Math.abs(amount.right - bounds.right) < 1
           && amount.left >= bounds.left
-          && (${width} < 352 || Math.abs((amount.top + amount.bottom) / 2 - (profile.top + profile.bottom) / 2) < 1)
+          && (${width} < 348 || Math.abs((amount.top + amount.bottom) / 2 - (profile.top + profile.bottom) / 2) < 1)
           && row.lastElementChild.textContent.includes('1,000,000.00')
           && Math.abs(lastAction.getBoundingClientRect().right - secondary.getBoundingClientRect().right) < 1
           && !content.textContent.includes('Friends since');
@@ -187,6 +197,48 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
       })()`)).toBe(true);
     }
     await wait("document.querySelector('[data-reminder-inbox]').getAttribute('aria-label').includes('1 received open')");
+    for (const width of [320, 414, 429, 1024]) {
+      await command('Emulation.setDeviceMetricsOverride', {width, height:900, deviceScaleFactor:1, mobile:false});
+      expect(await evaluate(`(() => {
+        const content = document.querySelector('h1').closest('.p-4');
+        const row = content.firstElementChild;
+        const profile = row.firstElementChild.getBoundingClientRect();
+        const amount = row.lastElementChild.getBoundingClientRect();
+        const word = document.createRange();
+        word.setStart(content.querySelector('h1').firstChild, 5); word.setEnd(content.querySelector('h1').firstChild, 11);
+        return {width:${width}, contentWidth:content.clientWidth, scrollWidth:content.scrollWidth, cardWidth:content.parentElement.getBoundingClientRect().width,
+          fits:content.scrollWidth <= content.clientWidth,
+          aligned:${width} !== 429 || Math.abs(content.parentElement.getBoundingClientRect().width - 382) < 1
+            && Math.abs(amount.top + amount.height / 2 - profile.top - profile.height / 2) < 1 && word.getClientRects().length === 1};
+      })()`)).toMatchObject({fits:true,aligned:true});
+    }
+    for (const width of [239, 348, 576]) {
+      expect(await evaluate(`(() => {
+        const content = document.querySelector('h1').closest('.p-4');
+        content.style.width = '${width}px'; content.style.boxSizing = 'content-box';
+        const actions = [...content.querySelectorAll('button,a')].filter(a => a.getClientRects().length);
+        const bounds = content.getBoundingClientRect();
+        const labels = ['Reminders', 'Transfer Methods'].map(text => [...content.querySelectorAll('span')].find(s => s.textContent === text));
+        const result = labels.every(label => (getComputedStyle(label).display !== 'none') === (${width} >= 576))
+          && actions.every(action => { const r = action.getBoundingClientRect(); return r.width >= 43.9 && r.height >= 43.9 && r.left >= bounds.left && r.right <= bounds.right; })
+          && content.scrollWidth <= content.clientWidth
+          && content.querySelector('[aria-label="Transfer Methods"] svg').getAttribute('aria-hidden') === 'true'
+          && content.querySelector('[data-reminder-inbox] span:last-child').textContent === '1';
+        const evidence = { result, width: ${width}, overflow:[content.scrollWidth,content.clientWidth], bounds:bounds.toJSON(), labels: labels.map(label => getComputedStyle(label).display), actions: actions.map(action => ({text:action.textContent, rect:action.getBoundingClientRect().toJSON()})), count:content.querySelector('[data-reminder-inbox] span:last-child').textContent };
+        content.style.width = ''; content.style.boxSizing = '';
+        return evidence;
+      })()`)).toMatchObject({result:true});
+    }
+    await wait("document.querySelector('[data-reminder-inbox]').getAttribute('aria-label').includes('1 received open')");
+    expect(await evaluate(`(() => {
+      const content = document.querySelector('h1').closest('.p-4');
+      document.documentElement.style.fontSize = '200%';
+      content.style.width = '348px'; content.style.boxSizing = 'content-box';
+      const fits = content.scrollWidth <= content.clientWidth && [...content.querySelectorAll('button')]
+        .filter(action => action.getClientRects().length).every(action => action.scrollWidth <= action.clientWidth);
+      document.documentElement.style.fontSize = ''; content.style.width = ''; content.style.boxSizing = '';
+      return fits;
+    })()`)).toBe(true);
     await evaluate("document.querySelector('[data-reminder-inbox]').click()");
     await wait("!!document.querySelector('input[name=description]')");
     expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Production draft");
@@ -227,13 +279,37 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
       expect(await evaluate("document.querySelector('input[name=description]').value")).toBe(expected);
       expect(await evaluate("document.querySelector('input[name=mealDate]').value")).toBe(expectedDate);
     }
+    await evaluate("[...document.querySelectorAll('a')].find(a => a.textContent === 'Back to friend').click()");
+    await wait("!!document.querySelector('[data-reminder-inbox]')");
+    // Exercise real API data through the rendered card, not a second layout implementation.
+    for (const balances of [{IDR:{netBalance:'0'}}, {IDR:{netBalance:'999999999999999'}}, {IDR:{netBalance:'1'},USD:{netBalance:'2'}}]) {
+      await evaluate(`sessionStorage.setItem('mockFriendName', 'Alexandria Verylongunbrokenfamilynamewithmanyletters'); sessionStorage.setItem('mockBalances', ${JSON.stringify(JSON.stringify(balances))})`);
+      await evaluate("document.querySelector('h1').textContent = ''");
+      await command('Page.reload');
+      await wait("document.querySelector('h1')?.textContent.includes('Alexandria') && !!document.querySelector('[data-reminder-inbox]')");
+      expect(await evaluate(`(() => {
+        const content = document.querySelector('h1').closest('.p-4');
+        content.style.width = '239px'; content.style.boxSizing = 'content-box';
+        const row = content.firstElementChild;
+        const identity = row.firstElementChild.getBoundingClientRect();
+        const balance = row.lastElementChild.getBoundingClientRect();
+        const result = content.scrollWidth <= content.clientWidth && getComputedStyle(content.querySelector('h1')).fontSize === '24px'
+          && (${Object.keys(balances).length} > 1 ? row.children.length === 1 : Math.abs(balance.right - row.getBoundingClientRect().right) < 1 && (balance.top >= identity.bottom || balance.left >= identity.right))
+          && (${JSON.stringify(balances)}.IDR.netBalance !== '0' || row.textContent.includes('Settled up'));
+        content.style.width = ''; content.style.boxSizing = '';
+        return result;
+      })()`)).toBe(true);
+    }
+    await evaluate("sessionStorage.removeItem('mockFriendName'); sessionStorage.removeItem('mockBalances')");
+    await command('Page.reload');
+    await wait("document.querySelector('h1')?.textContent === 'Test Friend'");
     await evaluate("history.pushState({}, '', '/friends/anonymous/reminders'); dispatchEvent(new PopStateEvent('popstate'))");
     await wait("document.body.textContent.includes('Reminders unavailable')");
     expect(await evaluate("window.mockCalls.some(c => c.path.includes('/friendships/anonymous/split-reminders'))")).toBe(false);
     expect(await evaluate("!!document.querySelector('form[aria-label=\"Send split reminder\"]')")).toBe(false);
     await evaluate("history.pushState({}, '', '/friends/anonymous'); dispatchEvent(new PopStateEvent('popstate'))");
     await wait("!!document.querySelector('h1') && document.body.textContent.includes('Anonymous')");
-    expect(await evaluate("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Transfer Methods') && b.getClientRects().length > 0)")).toBe(false);
+    expect(await evaluate("[...document.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === 'Transfer Methods' && b.getClientRects().length > 0)")).toBe(false);
     expect(await evaluate(`(() => {
       const buttons = [...document.querySelectorAll('button')];
       const link = buttons.find(b => b.textContent.trim() === 'Link to Real Profile');

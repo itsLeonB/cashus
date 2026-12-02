@@ -17,11 +17,11 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
   const base = `/friends/${friendshipId}`;
   if (anonymous) return page ? <div><Link to={base}>Back to friend</Link><h1 ref={title} tabIndex={-1}>Reminders unavailable</h1><p>Split reminders need a real profile.</p></div> : null;
   const count = reminders.isSuccess ? reminders.data.filter((r) => r.senderProfileId === friendProfileId && r.status === "OPEN").length : 0;
-  if (!page) return <Button asChild variant="outline" className="min-h-11">
+  if (!page) return <Button asChild variant="outline" className="relative min-h-11 min-w-11 px-3 @min-[36rem]:px-4">
     <Link to={`${base}/reminders`} aria-label={reminders.isSuccess ? `Reminders, ${count} received open` : "Reminders, count unavailable"} data-reminder-inbox>
-      <Inbox className="h-4 w-4 mr-2" aria-hidden="true" />
-      Reminders
-      {count > 0 && <span className="ml-1 rounded-full bg-destructive px-1.5 text-xs text-destructive-foreground">{count}</span>}
+      <Inbox aria-hidden="true" />
+      <span className="hidden @min-[36rem]:inline">Reminders</span>
+      {count > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-destructive px-1.5 text-xs text-destructive-foreground @min-[36rem]:static @min-[36rem]:ml-1">{count}</span>}
     </Link>
   </Button>;
   return <div className="space-y-6">

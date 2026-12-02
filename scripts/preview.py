@@ -49,7 +49,7 @@ OTEL_GO_X_CARDINALITY_LIMIT FLAG_SUBSCRIPTION_PURCHASE_ENABLED
 """.split())
 REQUIRED_SECRETS = frozenset("""
 MAIL_API_KEY OAUTH_GOOGLE_CLIENT_SECRET GOOGLE_SERVICE_ACCOUNT LLM_API_KEY LANGFUSE_SECRET_KEY
-PUSH_VAPID_PRIVATE_KEY AUTH_TURNSTILE_SECRET_KEY PAYMENT_SERVER_KEY DB_PASSWORD
+PUSH_VAPID_PRIVATE_KEY PAYMENT_SERVER_KEY DB_PASSWORD
 """.split())
 
 
@@ -333,7 +333,7 @@ OAUTH_GOOGLE_CLIENT_ID PUSH_VAPID_PUBLIC_KEY PUSH_VAPID_SUBJECT LANGFUSE_PUBLIC_
         raise PreviewError("Supply test-service config keys: " + ", ".join(sorted(missing)))
     runtime = {key: value for key, value in inputs["runtime_defaults"].items() if key not in inputs["preview_keys"]}
     frontend = {key: value for key, value in inputs["frontend_defaults"].items()
-                if key not in {"VITE_VAPID_PUBLIC_KEY", "VITE_SUBSCRIPTION_PURCHASE_ENABLED"}}
+                if key not in {"VITE_VAPID_PUBLIC_KEY", "VITE_SUBSCRIPTION_PURCHASE_ENABLED", "VITE_TURNSTILE_SITE_KEY"}}
     for values in (runtime, frontend):
         if any(not value or "REPLACE" in value for value in values.values()):
             raise PreviewError("Replace empty/example config values before deployment.")

@@ -52,6 +52,7 @@ locals {
   references = {
     for key in var.preview_keys : key => "$${{vault.${var.settings.secret_provider}.${key}}}"
   }
+  # Blank Turnstile settings override shared keys instead of resolving them.
   runtime = merge(var.runtime_defaults, local.references, {
     APP_PORT                           = "8080"
     APP_CLIENT_URLS                    = "https://${local.frontend_host}"
@@ -64,6 +65,7 @@ locals {
     AUTH_COOKIE_SECURE                 = "true"
     AUTH_COOKIE_SAME_SITE              = "lax"
     AUTH_STATE_STORE                   = "nats"
+    AUTH_TURNSTILE_SECRET_KEY          = ""
     DB_HOST                            = neon_endpoint.preview.host
     DB_PORT                            = "5432"
     DB_USER                            = var.settings.database_user
@@ -83,6 +85,7 @@ locals {
     VITE_API_BASE_URL                  = "https://${local.api_host}/api"
     VITE_SUBSCRIPTION_PURCHASE_ENABLED = "false"
     VITE_VAPID_PUBLIC_KEY              = var.effective_vapid_public_key
+    VITE_TURNSTILE_SITE_KEY            = ""
   })
   workloads = {
     api      = "Dockerfile"

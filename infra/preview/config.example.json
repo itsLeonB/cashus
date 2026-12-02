@@ -38,7 +38,6 @@
   },
   "frontend": {
     "VITE_APP_ENV": "development",
-    "VITE_TURNSTILE_SITE_KEY": "REPLACE_TEST_SITE_KEY",
     "VITE_SUPPORT_EMAIL": "REPLACE_SUPPORT_ADDRESS"
   }
 }

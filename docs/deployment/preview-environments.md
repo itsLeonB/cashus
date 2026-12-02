@@ -13,8 +13,8 @@ They do not prove a live create/update/destroy cycle. The acceptance checklist b
 stays open until approved disposable tests pass.
 
 Read-only setup checks found Dokploy v0.31.4, the Cashus Neon/Vercel projects,
-the configured preview Infisical scope with a project-wide assignment, all ten
-expected secret names with values hidden, and the configured R2 state bucket.
+the configured preview Infisical scope with a project-wide assignment, configured
+secret names with values hidden, and the configured R2 state bucket.
 The authenticated local proxy has passed a read-only call to the installed server.
 The owner handles production cookie changes. Existing parent-domain cookies remain
 a risk until cleared or expired. No tooling here changes production settings.
@@ -90,9 +90,9 @@ key during installation; the lockfile records its release checksums.
    ingress IP against the intended account.
 2. Keep secret values in the preview Infisical scope: `MAIL_API_KEY`,
    `OAUTH_GOOGLE_CLIENT_SECRET`, `GOOGLE_SERVICE_ACCOUNT`, `LLM_API_KEY`,
-   `LANGFUSE_SECRET_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `AUTH_TURNSTILE_SECRET_KEY`,
-   `PAYMENT_SERVER_KEY`, `DB_PASSWORD`; `FLAG_CLIENT_KEY` is optional. Use test
-   credentials, a sandbox payment key, and the explicitly approved inherited DB
+   `LANGFUSE_SECRET_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PAYMENT_SERVER_KEY`,
+   `DB_PASSWORD`; `FLAG_CLIENT_KEY` is optional. Use test credentials, a sandbox
+   payment key, and the explicitly approved inherited DB
    password. The backend still requires a payment key when purchases are disabled.
    If this scope also overrides `PUSH_VAPID_PUBLIC_KEY`, permit value reads for
    that public key alone. Discovery still requests names only for private keys.
@@ -117,14 +117,11 @@ key during installation; the lockfile records its release checksums.
 5. Register the exact Google callback for each test preview:
    `https://pr-N.cashus.online/auth/google/callback`. Google does not support
    wildcard redirect URIs. The tooling generates URLs but does not manage Google
-   client registration. Confirm matching Turnstile test site/secret keys work for
-   previews. If the effective `VITE_TURNSTILE_SITE_KEY` build value is absent, the
-   frontend hides the widget and sends an empty CAPTCHA token for password reset.
-   A configured backend `AUTH_TURNSTILE_SECRET_KEY` still checks that token, so
-   password-reset requests fail. Login is not CAPTCHA-protected. Omitting the
-   frontend key does not disable backend verification; use a matching test pair.
-   The CLI rejects a blank or `REPLACE` frontend entry. Removing the entry can
-   still inherit a Vercel project preview value, so check the effective build env.
+   client registration. Turnstile is off in previews: generated backend
+   `AUTH_TURNSTILE_SECRET_KEY` and frontend `VITE_TURNSTILE_SITE_KEY` are both empty.
+   This overrides shared/inherited keys, hides the widget and uses the backend's
+   existing no-op verifier. Neither key is needed for preview setup. A legacy
+   frontend entry in local config is ignored. Production and push stay unchanged.
 
 Do not put generated URLs, DB hosts, NATS credentials, cookie settings, or signing
 keys in the shared scope. Private values remain runtime references; generated
@@ -146,9 +143,10 @@ checks that purchases remain disabled, and discards all other production values.
 No production application/environment data source enters OpenTofu state.
 
 Generated settings include DB/NATS endpoints, URLs, secure API-host-scoped cookies,
-independent auth/admin keys, disabled payments, sandbox payments, and disabled
-OpenTelemetry. The migrator gets DB/migration config only. Public frontend values
-use Vercel's per-deployment build environment; `VITE_*` values are not secrets.
+independent auth/admin keys, disabled payments, sandbox payments, disabled
+Turnstile and disabled OpenTelemetry. The migrator gets DB/migration config only.
+Public frontend values use Vercel's per-deployment build environment; `VITE_*`
+values are not secrets.
 Vercel supplies the current CNAME target through its registered base-domain config.
 The PR owns only its DNS records and domain/alias, never the parent registration.
 

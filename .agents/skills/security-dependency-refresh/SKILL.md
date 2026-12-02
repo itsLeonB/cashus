@@ -51,8 +51,12 @@ its intended change. Resolve overlapping updates as one coherent dependency set.
 Use the package manager to update manifests and lockfiles. Resolve Go module
 conflicts with Go tools, including `go mod tidy`, and verify module checksums with
 `go mod verify`. Keep compiler versions, CI setup, and build images compatible.
-Check upstream breaking changes and fix affected callers and tests. Use a failing
-test first for changed application behavior where a test seam exists.
+Check upstream breaking changes and fix affected callers and tests. If a
+dependency breaks, check upstream releases and source for a fix. Use an upstream
+fix when available. If none exists, stop and report the dependency, broken call,
+checked upstream revisions, and unmet requirement. A local monkeypatch or
+compatibility adapter is not an acceptable substitute for an upstream fix.
+Use a failing test first for changed application behavior where a test seam exists.
 
 Record old and new versions, breaking changes, and each finding's fix.
 Keep scan coverage, failure thresholds, alert state, and Dependabot settings intact.

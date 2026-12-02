@@ -1,0 +1,88 @@
+{
+  "captured_at": "2026-12-02T10:40:19.259068+00:00",
+  "repository": "itsLeonB/cashus",
+  "default_branch": "main",
+  "default_revision": "699ac96e984b78f684398c93c9259d5955fa88a3",
+  "source_prs": [
+    {
+      "number": 78,
+      "title": "chore(deps): bump golang from 1.26.7-alpine to 1.27.4-alpine in /backend",
+      "url": "https://github.com/itsLeonB/cashus/pull/78",
+      "head": "2319d5908e87b5cdd60a2bf7598441e5700122d3",
+      "base": "4b56410a0cbdf2791914cee124633b0f1a7e4381",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 77,
+      "title": "chore(deps): bump otel/opentelemetry-collector-contrib from 0.159.0 to 0.165.0 in /backend/otel",
+      "url": "https://github.com/itsLeonB/cashus/pull/77",
+      "head": "89a0c27de2ba7c61c653d6072f2d3374c5b2dbd8",
+      "base": "4b56410a0cbdf2791914cee124633b0f1a7e4381",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 63,
+      "title": "chore(deps): bump neondatabase/create-branch-action from 5 to 6",
+      "url": "https://github.com/itsLeonB/cashus/pull/63",
+      "head": "2720693bdd756889a72c5e47cfd5fd8ec277e5df",
+      "base": "ef8902c498b76227290fdc4cbe7dc7b5c1d71d33",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 62,
+      "title": "chore(deps): bump actions/github-script from 8 to 9",
+      "url": "https://github.com/itsLeonB/cashus/pull/62",
+      "head": "e079ef72a3cf6ec2bc12d383b3f3947e09de6c2a",
+      "base": "ef8902c498b76227290fdc4cbe7dc7b5c1d71d33",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 50,
+      "title": "chore(deps): bump gorm.io/driver/postgres from 1.6.0 to 1.6.2 in /backend",
+      "url": "https://github.com/itsLeonB/cashus/pull/50",
+      "head": "02dd7f015013d2dc54f4a4feba1f4d63b2a0c421",
+      "base": "485a5d4fc11e71acba7c0398924af47da1d29dc6",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 49,
+      "title": "chore(deps): bump go.opentelemetry.io/otel from 1.45.0 to 1.46.0 in /backend",
+      "url": "https://github.com/itsLeonB/cashus/pull/49",
+      "head": "fc304661a01d118b0414bb0b0ef744587ba7fdda",
+      "base": "485a5d4fc11e71acba7c0398924af47da1d29dc6",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 48,
+      "title": "chore(deps): bump go.opentelemetry.io/otel/trace from 1.45.0 to 1.46.0 in /backend",
+      "url": "https://github.com/itsLeonB/cashus/pull/48",
+      "head": "d2f583afb5ca8909291c860f33b2a188224b029f",
+      "base": "485a5d4fc11e71acba7c0398924af47da1d29dc6",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 47,
+      "title": "chore(deps): bump cloud.google.com/go/vision/v2 from 2.14.0 to 2.15.0 in /backend",
+      "url": "https://github.com/itsLeonB/cashus/pull/47",
+      "head": "60a2419b4a161a31ab7ec5382b49b0f8ddbcd1b7",
+      "base": "485a5d4fc11e71acba7c0398924af47da1d29dc6",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 46,
+      "title": "chore(deps): bump github/codeql-action from 3 to 4",
+      "url": "https://github.com/itsLeonB/cashus/pull/46",
+      "head": "13bcef2c9aad08775406a2b4b710458cae59f2e9",
+      "base": "485a5d4fc11e71acba7c0398924af47da1d29dc6",
+      "author": "dependabot[bot]"
+    },
+    {
+      "number": 45,
+      "title": "chore(deps): bump go.opentelemetry.io/contrib/exporters/autoexport from 0.69.0 to 0.71.0 in /backend",
+      "url": "https://github.com/itsLeonB/cashus/pull/45",
+      "head": "9d5bec0d1b067df897dfd42d39c7a6e6cbb97ed4",
+      "base": "485a5d4fc11e71acba7c0398924af47da1d29dc6",
+      "author": "dependabot[bot]"
+    }
+  ]
+}

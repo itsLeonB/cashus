@@ -59,11 +59,30 @@ It passed. These static checks do not prove live preview provisioning works.
 
 `gh api 'repos/itsLeonB/cashus/dependabot/alerts?state=open&per_page=100'`
 returned HTTP 403: "Dependabot alerts are disabled for this repository."
-The response also reports a missing `admin:repo_hook` scope. The repository API
-shows `dependabot_security_updates.status: disabled`; that field alone does not
-prove alert status. No settings were changed. No alert was dismissed.
+The response also reports a missing `admin:repo_hook` scope. A separate read,
+`gh api repos/itsLeonB/cashus/vulnerability-alerts`, returns HTTP 404 with
+"Vulnerability alerts are disabled." The repository API also shows
+`dependabot_security_updates.status: disabled`. No settings were changed.
+No alert was dismissed.
 
 Current alert coverage remains **unknown**, not zero. A human must provide
 working read access to current alerts or decide how to restore that access.
 Until alert evidence and combined-revision scans are available, this work is
 **blocked**, not ready to merge. Changes to Dependabot settings remain out of scope.
+
+## Other existing security findings
+
+The current code-scanning API lists 50 Trivy dependency findings (47 HIGH,
+3 CRITICAL), plus two gosec findings whose top-level numeric security severity
+is absent. Inspection of each rule's help and tags resolves both to HIGH:
+
+- [G115 / #65](https://github.com/itsLeonB/cashus/security/code-scanning/65):
+  signed-to-unsigned timeout conversion in `backend/internal/adapters/job/migrate/migrate.go:36`.
+- [G118 / #13](https://github.com/itsLeonB/cashus/security/code-scanning/13):
+  goroutine context in `backend/internal/adapters/core/service/queue/nats_client.go:71`.
+
+Both instances refer to the latest completed main backend run's revision.
+They are application-code findings, not dependency updates. The existing gosec
+job reports success even with findings because it uses `|| true`; a green job
+is not proof of zero findings. They require a human scope decision before a
+ready handoff. This task neither repairs unrelated code nor changes scan policy.

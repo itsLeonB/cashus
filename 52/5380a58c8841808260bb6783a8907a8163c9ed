@@ -1,0 +1,19 @@
+frontend/scripts/push-notifications.browser.test.ts
+  s_0a9d3b2aa2762b::t_99c16010d2bdab 1-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "525380a58c8841808260bb6783a8907a8163c9ed",
+  "prompts": {},
+  "sessions": {
+    "s_0a9d3b2aa2762b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a99e683d-a9ba-425d-b5ff-c0514105b20f",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "itsLeonB <ellionblessan@gmail.com>"
+    }
+  }
+}

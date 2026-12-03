@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -110,7 +111,8 @@ func TestAuthCookieMigration_InvalidPreviousDomain(t *testing.T) {
 	if shutdown != nil {
 		shutdown()
 	}
-	assert.Error(t, err)
+	require.ErrorContains(t, err, `invalid previous cookie domain "bad/domain"`)
+	assert.NotNil(t, errors.Unwrap(err), "keep the domain validation error in the startup error chain")
 }
 
 func TestAuthCookieMigration_Refresh(t *testing.T) {

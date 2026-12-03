@@ -52,8 +52,12 @@ run "merge_and_domains" {
     error_message = "Ordinary applies must not request an explicit backend retry."
   }
   assert {
-    condition     = vercel_project_domain.preview.git_branch == "cashus-preview-alias/pr-35" && vercel_project_domain.preview.git_branch != var.source_branch
-    error_message = "Only an unused per-PR selector may control automatic domain assignment, never the shared source branch."
+    condition     = vercel_alias.preview.alias == "pr-35.cashus.online"
+    error_message = "Each PR must own its direct alias, not a source-branch domain assignment."
+  }
+  assert {
+    condition     = cloudflare_dns_record.api.proxied && !cloudflare_dns_record.frontend.proxied
+    error_message = "Only API ingress must use the Cloudflare proxy; Vercel DNS must stay direct."
   }
   assert {
     condition     = local.runtime.PUSH_VAPID_PUBLIC_KEY == "" && local.runtime.PUSH_VAPID_PRIVATE_KEY == "" && local.runtime.PUSH_VAPID_SUBJECT == "" && local.frontend.VITE_VAPID_PUBLIC_KEY == ""
@@ -131,7 +135,7 @@ run "second_preview" {
     error_message = "Stable hosts must follow the PR number, not its revision."
   }
   assert {
-    condition     = vercel_project_domain.preview.git_branch == "cashus-preview-alias/pr-36" && var.source_branch == "feature/test"
-    error_message = "Two PRs on the same source branch must not share an automatic domain-assignment selector."
+    condition     = vercel_alias.preview.alias == "pr-36.cashus.online" && var.source_branch == "feature/test"
+    error_message = "Two PRs on the same source branch must keep separate direct aliases."
   }
 }

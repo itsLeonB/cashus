@@ -365,6 +365,8 @@ def check_plan(plan, destroying=False):
             raise PreviewError("Preview plans may not read provider data sources across the state boundary.")
         address = resource["address"]
         change = resource["change"]["actions"]
+        if resource["type"] == "vercel_project_domain" and "create" in change:
+            raise PreviewError("Preview hostnames require direct aliases, not project-domain registration.")
         if resource["type"] not in allowed:
             raise PreviewError("Plan includes an unapproved resource type.")
         if not destroying and "delete" in change and address not in {"vercel_deployment.preview", "terraform_data.nats_start", "terraform_data.backend_retry[0]"}:

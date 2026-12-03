@@ -179,6 +179,14 @@ MAIL_SENDER_MAIL MAIL_SENDER_NAME OAUTH_GOOGLE_CLIENT_ID LANGFUSE_PUBLIC_KEY LAN
 
 
 class PlanBoundaryTest(unittest.TestCase):
+    def test_direct_aliases_replace_new_project_domain_registration(self):
+        resource = {"mode": "managed", "type": "vercel_project_domain",
+                    "address": "vercel_project_domain.preview", "change": {"actions": ["create"]}}
+        with self.assertRaisesRegex(preview.PreviewError, "direct aliases"):
+            preview.check_plan({"resource_changes": [resource]})
+        resource["change"]["actions"] = ["delete"]
+        self.assertEqual(preview.check_plan({"resource_changes": [resource]}, destroying=True)[0]["actions"], ["delete"])
+
     def test_update_refuses_database_replacement(self):
         plan = {"resource_changes": [{"mode": "managed", "type": "neon_branch", "address": "neon_branch.preview", "change": {"actions": ["delete", "create"]}}]}
         with self.assertRaisesRegex(preview.PreviewError, "Refusing replacement"):

@@ -237,7 +237,8 @@ resource "cloudflare_dns_record" "api" {
   name    = local.api_host
   type    = can(regex(":", var.settings.api_dns_target)) ? "AAAA" : can(cidrhost("${var.settings.api_dns_target}/32", 0)) ? "A" : "CNAME"
   content = var.settings.api_dns_target
-  proxied = false
+  # Match production ingress; direct origin connections can be blocked.
+  proxied = true
   ttl     = 1
 }
 resource "dokploy_domain" "api" {
@@ -257,15 +258,6 @@ resource "cloudflare_dns_record" "frontend" {
   proxied = false
   ttl     = 1
 }
-resource "vercel_project_domain" "preview" {
-  project_id = var.settings.vercel_project_id
-  team_id    = var.settings.vercel_team_id
-  domain     = local.frontend_host
-  # Never build this selector; explicit per-PR aliases own routing, not branch-wide assignment.
-  git_branch     = "cashus-preview-alias/pr-${var.pr_number}"
-  wait_for_ready = true
-  depends_on     = [cloudflare_dns_record.frontend]
-}
 resource "vercel_deployment" "preview" {
   project_id        = var.settings.vercel_project_id
   team_id           = var.settings.vercel_team_id
@@ -279,8 +271,9 @@ resource "vercel_deployment" "preview" {
 }
 resource "vercel_alias" "preview" {
   team_id       = var.settings.vercel_team_id
-  alias         = vercel_project_domain.preview.domain
+  alias         = local.frontend_host
   deployment_id = vercel_deployment.preview.id
+  depends_on    = [cloudflare_dns_record.frontend]
 }
 
 output "preview" {

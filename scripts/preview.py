@@ -487,7 +487,7 @@ def nats_runtime_healthy(app, endpoint, key):
             raise PreviewError("NATS runtime service does not match its owned application.")
         container_id = status["ContainerStatus"]["ContainerID"]
         container = inspect_object(dokploy_call(endpoint, key, "docker.getConfig", {"containerId": container_id}))
-        if (container.get("ID") == container_id and container.get("State", {}).get("Running")
+        if (container.get("Id") == container_id and container.get("State", {}).get("Running")
                 and container.get("State", {}).get("Health", {}).get("Status") == "healthy"):
             return True
     return False

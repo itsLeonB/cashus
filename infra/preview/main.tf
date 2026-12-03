@@ -82,6 +82,7 @@ locals {
     OTEL_RESOURCE_ATTRIBUTES           = "deployment.environment=preview,service.instance.id=${local.name}"
   })
   frontend = merge(var.frontend_defaults, {
+    CASHUS_MANAGED_PREVIEW             = "true"
     VITE_SITE_URL                      = "https://${local.frontend_host}"
     VITE_API_BASE_URL                  = "https://${local.api_host}/api"
     VITE_SUBSCRIPTION_PURCHASE_ENABLED = "false"
@@ -111,11 +112,11 @@ resource "neon_branch" "preview" {
   parent_id  = var.settings.neon_parent_branch_id
   name       = local.name
 }
+# Free Neon accounts reject explicit suspend intervals; keep the account default.
 resource "neon_endpoint" "preview" {
   project_id               = var.settings.neon_project_id
   branch_id                = neon_branch.preview.id
   type                     = "read_write"
-  suspend_timeout_seconds  = 300
   autoscaling_limit_min_cu = 0.25
   autoscaling_limit_max_cu = 1
 }

@@ -66,10 +66,9 @@ keys. Names and retained resources do not depend on source revision.
 The pinned Dokploy delete API can swallow runtime-service cleanup errors. A
 successful OpenTofu destroy is not proof that every Docker object vanished.
 Inspect the owned services, network and volume before closing acceptance. Keep
-state and an encrypted pre-destroy backup through verification. If a provider
-creates an object but fails before saving its ID, stop: verify its exact PR owner
-and import that object into the existing state before retry. Never create a
-second owner or import a permanent resource.
+state and an encrypted pre-destroy backup through verification.
+
+If a provider creates an object but fails before saving its ID, verify its exact PR owner. Import it into existing state if the resource supports import. The pinned Vercel deployment resource cannot import failed or canceled builds; record their IDs for approved manual cleanup. Never create a second state owner or import a permanent resource.
 
 ## Install and configure
 
@@ -101,6 +100,8 @@ key during installation; the lockfile records its release checksums.
    copy outside the app secret scope before the first apply. Both CI and manual
    operators must use the same backend and recovery key. Never put these in PR
    code, app environment maps, terminal output, plans, or committed files.
+
+   Grant the Cloudflare API token Zone DNS Edit and Zone Read for the preview zone. Scope R2 S3 Object Read & Write to the state bucket, including lock files.
 4. In owner-managed setup, narrow production cookies so they do not cover preview
    hosts and handle old parent-domain cookies. Keep public preview protection off:
    app authentication is the only access gate. Reconciliation does not change
@@ -144,6 +145,9 @@ Turnstile, disabled push and disabled OpenTelemetry. The migrator gets DB/migrat
 config only.
 Public frontend values use Vercel's per-deployment build environment; `VITE_*`
 values are not secrets.
+
+Managed deployments set `CASHUS_MANAGED_PREVIEW=true` to bypass the frontend-only diff skip. Native builds keep their existing diff check. Keep this flag out of project/shared environments.
+
 Vercel supplies the current CNAME target through its registered base-domain config.
 The PR owns only its DNS records and domain/alias, never the parent registration.
 

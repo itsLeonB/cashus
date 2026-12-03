@@ -34,6 +34,37 @@ class PreviewCLITest(unittest.TestCase):
         self.assertIn("Unsupported runtime key: DOKPLOY_TOKEN", result.stderr)
         self.assertNotIn("do-not-print-this", result.stdout + result.stderr)
 
+    def test_managed_preview_builds_bypass_the_frontend_diff_skip(self):
+        command = json.loads((SCRIPT.parent.parent / "frontend/vercel.json").read_text())["ignoreCommand"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frontend = root / "frontend"
+            frontend.mkdir()
+            (frontend / "app.txt").write_text("initial")
+
+            def git(*arguments):
+                subprocess.run(["git", "-c", "user.name=Preview Test", "-c", "user.email=preview@example.test",
+                                "-c", "commit.gpgsign=false", *arguments], cwd=root, check=True, capture_output=True)
+
+            git("init", "--quiet")
+            git("add", ".")
+            git("commit", "-qm", "initial fixture")
+            (root / "infra.txt").write_text("root-only change")
+            git("add", ".")
+            git("commit", "-qm", "infrastructure change")
+            native_env = dict(os.environ)
+            native_env.pop("CASHUS_MANAGED_PREVIEW", None)
+            for enabled, expected in ((False, 0), (True, 1)):
+                env = dict(native_env, **({"CASHUS_MANAGED_PREVIEW": "true"} if enabled else {}))
+                with self.subTest(managed=enabled):
+                    result = subprocess.run(["sh", "-c", command], cwd=frontend, env=env, capture_output=True)
+                    self.assertEqual(result.returncode, expected)
+            (frontend / "app.txt").write_text("frontend change")
+            git("add", ".")
+            git("commit", "-qm", "frontend change")
+            result = subprocess.run(["sh", "-c", command], cwd=frontend, env=native_env, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+
     def test_partial_destroy_retry_keeps_backend_locking_and_hides_provider_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -300,7 +331,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
             "/api/docker.getServiceContainersByAppName": (200, [{"containerId": "task"}]),
             "/api/docker.getConfig?containerId=task": (200, {"ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
             "/api/docker.getConfig?containerId=service": (200, {"ID": "service", "Spec": {"Name": "owned-nats"}}),
-            "/api/docker.getConfig?containerId=container": (200, {"ID": "container", "State": {"Running": True, "Health": {"Status": "healthy"}}}),
+            "/api/docker.getConfig?containerId=container": (200, {"Id": "container", "State": {"Running": True, "Health": {"Status": "healthy"}}}),
         }
         with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
             env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID="nats-app")

@@ -41,7 +41,7 @@ variables {
     APP_TIMEOUT                        = "10s"
     FLAG_SUBSCRIPTION_PURCHASE_ENABLED = "false"
   }
-  frontend_defaults = { VITE_VAPID_PUBLIC_KEY = "public-test-key" }
+  frontend_defaults = { VITE_VAPID_PUBLIC_KEY = "public-test-key", CASHUS_MANAGED_PREVIEW = "false" }
   preview_keys      = ["DB_PASSWORD", "APP_TIMEOUT", "APP_CLIENT_URLS", "AUTH_SECRET_KEY", "PUSH_VAPID_PUBLIC_KEY", "PUSH_VAPID_PRIVATE_KEY", "PUSH_VAPID_SUBJECT"]
 }
 
@@ -78,6 +78,10 @@ run "merge_and_domains" {
   assert {
     condition     = local.frontend.VITE_API_BASE_URL == "https://api-pr-35.cashus.online/api"
     error_message = "Vercel must receive the preview API URL at build time."
+  }
+  assert {
+    condition     = vercel_deployment.preview.environment["CASHUS_MANAGED_PREVIEW"] == "true"
+    error_message = "Managed deployments must bypass the frontend-only diff skip, even with a stale override."
   }
   assert {
     condition     = dokploy_application.nats.detach_dokploy_network && dokploy_application.workload["worker"].detach_dokploy_network && dokploy_application.workload["migrator"].detach_dokploy_network && !dokploy_application.workload["api"].detach_dokploy_network

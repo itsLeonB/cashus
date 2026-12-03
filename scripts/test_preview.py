@@ -121,6 +121,21 @@ MAIL_SENDER_MAIL MAIL_SENDER_NAME OAUTH_GOOGLE_CLIENT_ID LANGFUSE_PUBLIC_KEY LAN
             with self.subTest(keys=keys), self.assertRaises(preview.PreviewError):
                 preview.preview_inputs({}, {}, keys)
 
+    def test_public_midtrans_client_settings_are_allowed_but_server_keys_are_not(self):
+        config = json.loads((SCRIPT.parent.parent / "infra/preview/config.example.json").read_text())
+        config["frontend"] = {"VITE_MIDTRANS_CLIENT_KEY": "fixture-client-key",
+                              "VITE_MIDTRANS_SNAP_JS_SRC": "https://payments.example.test/snap.js"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps(config))
+            self.assertEqual(preview.load_config(path)["frontend"], config["frontend"])
+            for name in ("PAYMENT_SERVER_KEY", "VITE_MIDTRANS_SERVER_KEY"):
+                config["frontend"][name] = "must-not-print"
+                path.write_text(json.dumps(config))
+                with self.subTest(key=name), self.assertRaisesRegex(preview.PreviewError, "Unsupported frontend key"):
+                    preview.load_config(path)
+                del config["frontend"][name]
+
     def test_example_contains_no_real_deployment_values(self):
         config = preview.load_config(SCRIPT.parent.parent / "infra/preview/config.example.json")
         for key, value in config["settings"].items():

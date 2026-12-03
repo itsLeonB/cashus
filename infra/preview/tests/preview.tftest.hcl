@@ -60,6 +60,10 @@ run "merge_and_domains" {
     error_message = "Each PR must own its alias, not a source-branch domain assignment."
   }
   assert {
+    condition     = terraform_data.frontend_tls_ready.input.url == "https://pr-35.cashus.online"
+    error_message = "The certificate gate must check the generated PR hostname without app credentials."
+  }
+  assert {
     condition     = vercel_project_domain.preview.git_branch == "cashus-preview-alias/routing" && vercel_project_domain.preview.git_branch != var.source_branch
     error_message = "Only the permanent non-deploying routing branch may control automatic domain assignment."
   }

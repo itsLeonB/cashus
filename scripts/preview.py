@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -390,7 +392,7 @@ def check_plan(plan, destroying=False):
             raise PreviewError("Preview domains must use the permanent non-deploying routing branch.")
         if resource["type"] not in allowed:
             raise PreviewError("Plan includes an unapproved resource type.")
-        if not destroying and "delete" in change and address not in {"vercel_deployment.preview", "terraform_data.nats_start", "terraform_data.backend_retry[0]"}:
+        if not destroying and "delete" in change and address not in {"vercel_deployment.preview", "terraform_data.nats_start", "terraform_data.frontend_tls_ready", "terraform_data.backend_retry[0]"}:
             raise PreviewError(f"Refusing replacement/deletion of retained preview resource {address}.")
         if change != ["no-op"]:
             actions.append({"resource": address, "actions": change})
@@ -516,7 +518,32 @@ def nats_runtime_healthy(app, endpoint, key):
     return False
 
 
+def frontend_tls_ready(url):
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = 443 if parsed.port is None else parsed.port
+    except ValueError:
+        raise PreviewError("Invalid frontend TLS URL.") from None
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or port < 1 or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise PreviewError("Frontend TLS checks require an HTTPS origin without credentials.")
+    try:
+        with socket.create_connection((parsed.hostname, port), timeout=5) as connection:
+            with ssl.create_default_context().wrap_socket(connection, server_hostname=parsed.hostname):
+                return True
+    except OSError:
+        return False
+
+
 def internal_operation(command):
+    if command == "internal-frontend-tls-ready":
+        url = secret_env("PREVIEW_FRONTEND_URL")
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            if frontend_tls_ready(url):
+                return
+            time.sleep(5)
+        raise PreviewError("Frontend certificate is not ready; retain state and inspect Vercel TLS before retry.")
     endpoint = secret_env("DOKPLOY_ENDPOINT")
     key = secret_env("DOKPLOY_API_KEY")
     if command == "internal-redeploy":
@@ -551,7 +578,7 @@ def internal_operation(command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "plan", "apply", "destroy", "internal-nats-start", "internal-volume-remove", "internal-redeploy"))
+    parser.add_argument("command", choices=("check", "plan", "apply", "destroy", "internal-nats-start", "internal-volume-remove", "internal-redeploy", "internal-frontend-tls-ready"))
     parser.add_argument("--config")
     parser.add_argument("--pr", type=int)
     parser.add_argument("--branch")

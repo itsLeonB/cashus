@@ -230,7 +230,8 @@ class PlanBoundaryTest(unittest.TestCase):
     def test_retry_marker_replacement_does_not_allow_app_or_storage_replacement(self):
         for address, kind, allowed in [("terraform_data.backend_retry[0]", "terraform_data", True),
                                        ('dokploy_application.workload["api"]', "dokploy_application", False),
-                                       ("terraform_data.nats_volume", "terraform_data", False)]:
+                                       ("terraform_data.nats_volume", "terraform_data", False),
+                                       ("terraform_data.frontend_tls_ready", "terraform_data", True)]:
             plan = {"resource_changes": [{"mode": "managed", "type": kind, "address": address, "change": {"actions": ["delete", "create"]}}]}
             with self.subTest(address=address):
                 if allowed:
@@ -315,6 +316,21 @@ class HTTPSBoundaryTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join()
+
+    def test_frontend_tls_probe_validates_the_certificate_without_http_requests(self):
+        with self.upstream({}) as (origin, requests):
+            self.assertTrue(preview.frontend_tls_ready(origin))
+            self.assertFalse(preview.frontend_tls_ready(origin.replace("127.0.0.1", "localhost")))
+            env = dict(os.environ, PREVIEW_FRONTEND_URL=origin)
+            env.pop("DOKPLOY_ENDPOINT", None)
+            env.pop("DOKPLOY_API_KEY", None)
+            result = subprocess.run([sys.executable, str(SCRIPT), "internal-frontend-tls-ready"],
+                                    env=env, text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for invalid in (origin.replace("https:", "http:"), "https://127.0.0.1:0", "https://user:synthetic@127.0.0.1"):
+                with self.subTest(url=invalid), self.assertRaises(preview.PreviewError):
+                    preview.frontend_tls_ready(invalid)
+        self.assertEqual(requests, [])
 
     def test_proxy_adds_access_headers_but_not_the_loopback_key(self):
         with self.upstream({"/api/project.all": (200, [])}) as (origin, requests):

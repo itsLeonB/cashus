@@ -62,6 +62,7 @@ keys. Names and retained resources do not depend on source revision.
    provisioner checks the PR ownership name and removes only that volume after
    dependent apps/mounts are removed. Failed cleanup keeps the state entry. A
    missing volume is a no-op. Do not prune volumes globally.
+5. **Frontend TLS readiness**: domain ownership verification can finish before certificate issuance. `terraform_data.frontend_tls_ready` waits up to five minutes for a valid TLS/SNI handshake before alias assignment. It sends no HTTP request or credentials. Timeout retains state for an explicit retry.
 
 The pinned Dokploy delete API can swallow runtime-service cleanup errors. A
 successful OpenTofu destroy is not proof that every Docker object vanished.

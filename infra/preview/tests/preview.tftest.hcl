@@ -5,7 +5,7 @@ mock_provider "dokploy" {
 }
 mock_provider "neon" {
   mock_resource "neon_endpoint" {
-    defaults = { host = "preview-db.example.test" }
+    defaults = { host = "preview-db.example.test", autoscaling_limit_max_cu = 2 }
   }
 }
 mock_provider "vercel" {}
@@ -47,6 +47,10 @@ variables {
 
 run "merge_and_domains" {
   command = plan
+  assert {
+    condition     = neon_endpoint.preview.autoscaling_limit_max_cu == 2
+    error_message = "Keep the provider-reported compute ceiling instead of forcing an account-specific resize."
+  }
   assert {
     condition     = length(terraform_data.backend_retry) == 0
     error_message = "Ordinary applies must not request an explicit backend retry."

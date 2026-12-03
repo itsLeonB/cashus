@@ -112,13 +112,12 @@ resource "neon_branch" "preview" {
   parent_id  = var.settings.neon_parent_branch_id
   name       = local.name
 }
-# Free Neon accounts reject explicit suspend intervals; keep the account default.
+# Respect account suspend/scaling defaults; some plans reject or override them.
 resource "neon_endpoint" "preview" {
   project_id               = var.settings.neon_project_id
   branch_id                = neon_branch.preview.id
   type                     = "read_write"
   autoscaling_limit_min_cu = 0.25
-  autoscaling_limit_max_cu = 1
 }
 resource "dokploy_environment" "preview" {
   project_id  = var.settings.dokploy_project_id

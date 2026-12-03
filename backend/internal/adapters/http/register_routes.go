@@ -20,22 +20,14 @@ import (
 )
 
 func RegisterRoutes(router *gin.Engine, configs config.Config, services *provider.Services, adminServices *admin.Services, adminRepos *admin.Repositories) (func(), error) {
-	authCfg := configs.Auth
-
-	transport, err := authgin.NewCookieTransport(authgin.CookieConfig{
-		Domain:     authCfg.CookieDomain,
-		Secure:     authCfg.CookieSecure,
-		SameSite:   authCfg.ParsedSameSite(),
-		AccessTTL:  authCfg.TokenDuration,
-		RefreshTTL: authCfg.RefreshTokenDuration,
-	})
+	transport, previousTransports, err := provider.ProvideAuthCookieTransports(configs.Auth)
 	if err != nil {
 		return nil, err
 	}
 
 	authMW := authgin.AuthMiddleware(services.AuthKit, transport, authkit.RequireAuth)
 
-	handlers := handler.ProvideHandlers(services, transport)
+	handlers := handler.ProvideHandlers(services, transport, previousTransports)
 	adminHandlers := adminHandler.ProvideHandlers(adminServices, adminRepos, services)
 	mw := middlewares.Provide(configs.App, adminServices.Kit)
 

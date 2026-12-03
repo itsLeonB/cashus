@@ -21,19 +21,21 @@ import (
 // zero business logic of its own — see each method below for the equivalent
 // authgin.Handler method it replaces).
 type AuthHandler struct {
-	kit       *authkit.AuthKit
-	transport *authgin.CookieTransport
-	captcha   service.CaptchaService
-	limiter   *middlewares.ValueLimiter
+	kit                *authkit.AuthKit
+	transport          *authgin.CookieTransport
+	previousTransports []*authgin.CookieTransport
+	captcha            service.CaptchaService
+	limiter            *middlewares.ValueLimiter
 }
 
-func NewAuthHandler(kit *authkit.AuthKit, transport *authgin.CookieTransport, captcha service.CaptchaService, limiter *middlewares.ValueLimiter) *AuthHandler {
-	return &AuthHandler{kit: kit, transport: transport, captcha: captcha, limiter: limiter}
+func NewAuthHandler(kit *authkit.AuthKit, transport *authgin.CookieTransport, captcha service.CaptchaService, limiter *middlewares.ValueLimiter, previousTransports []*authgin.CookieTransport) *AuthHandler {
+	return &AuthHandler{kit: kit, transport: transport, captcha: captcha, limiter: limiter, previousTransports: previousTransports}
 }
 
 // setTokenCookies writes access/refresh/fingerprint cookies plus a fresh
 // CSRF cookie, mirroring authgin.Handler.setTokenCookies/setCSRFCookie.
 func (ah *AuthHandler) setTokenCookies(w http.ResponseWriter, tokens authkit.TokenSet) string {
+	ah.clearPreviousCookies(w)
 	ah.transport.SetTokens(w, tokens.AccessToken, tokens.RefreshToken, tokens.Fingerprint)
 
 	b := make([]byte, 16)
@@ -43,6 +45,12 @@ func (ah *AuthHandler) setTokenCookies(w http.ResponseWriter, tokens authkit.Tok
 	ah.transport.SetCSRFCookie(w, token)
 
 	return token
+}
+
+func (ah *AuthHandler) clearPreviousCookies(w http.ResponseWriter) {
+	for _, transport := range ah.previousTransports {
+		transport.ClearTokens(w)
+	}
 }
 
 // authMessageBody is the shared Res type for every auth operation that only
@@ -97,6 +105,7 @@ type LoginAuthInput struct {
 func (ah *AuthHandler) login(ctx context.Context, in LoginAuthInput) (authMessageBody, error) {
 	tokens, err := ah.kit.Login(ctx, in.Body.Email, in.Body.Password)
 	if err != nil {
+		ah.clearPreviousCookies(in.Gin.Writer)
 		return authMessageBody{}, httpapi.MapAuthErr(err)
 	}
 
@@ -260,6 +269,7 @@ func (ah *AuthHandler) logout(ctx context.Context, in LogoutInput) error {
 	}
 
 	ah.transport.ClearTokens(in.Gin.Writer)
+	ah.clearPreviousCookies(in.Gin.Writer)
 
 	return nil
 }

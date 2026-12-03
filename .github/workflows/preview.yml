@@ -3,8 +3,10 @@ name: PR previews
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, closed]
+  # Recover missed events and retry closed-preview cleanup.
   schedule:
     - cron: "23 * * * *"
+  # Manual inspection/recovery and per-PR dispatch from hourly discovery.
   workflow_dispatch:
     inputs:
       pr:
@@ -40,6 +42,7 @@ env:
 
 jobs:
   discover:
+    name: Preview Environment Provisioning - Discover
     if: >-
       github.repository == 'itsLeonB/cashus' &&
       (github.event_name == 'schedule' ||
@@ -67,6 +70,7 @@ jobs:
             --config infra/preview/config.local.json --dispatch "${args[@]}"
 
   reconcile:
+    name: Preview Environment Provisioning - Reconcile
     if: >-
       github.repository == 'itsLeonB/cashus' &&
       (github.event_name == 'pull_request_target' ||

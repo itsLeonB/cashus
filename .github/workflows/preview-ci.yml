@@ -21,7 +21,8 @@ permissions:
   contents: read
 
 jobs:
-  offline:
+  validate-preview-tooling:
+    name: Preview Tooling Validation - Scripts and OpenTofu
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

@@ -1,5 +1,5 @@
 {
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD ./",
+  "ignoreCommand": "[ \"${CASHUS_MANAGED_PREVIEW:-}\" != \"true\" ] && git diff --quiet HEAD^ HEAD ./",
   "rewrites": [
     {
       "source": "/((?!api|static|favicon\\.ico|.*\\..*).*)",

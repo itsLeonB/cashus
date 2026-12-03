@@ -1,0 +1,41 @@
+{
+  "settings": {
+    "base_domain": "REPLACE_BASE_DOMAIN",
+    "dokploy_project_id": "REPLACE_DOKPLOY_PROJECT_ID",
+    "github_id": "REPLACE_DOKPLOY_GITHUB_CONNECTION_ID",
+    "neon_project_id": "REPLACE_NEON_PROJECT_ID",
+    "neon_parent_branch_id": "REPLACE_NEON_PRODUCTION_BRANCH_ID",
+    "database_user": "REPLACE_DATABASE_USER",
+    "database_name": "REPLACE_DATABASE_NAME",
+    "vercel_project_id": "REPLACE_VERCEL_PROJECT_ID",
+    "vercel_team_id": "REPLACE_VERCEL_TEAM_ID",
+    "cloudflare_zone_id": "REPLACE_CLOUDFLARE_ZONE_ID",
+    "api_dns_target": "REPLACE_DOKPLOY_INGRESS_IP_OR_HOSTNAME",
+    "secret_provider": "REPLACE_DOKPLOY_SECRETS_PROVIDER_NAME"
+  },
+  "production_environment_id": "REPLACE_PRODUCTION_ENVIRONMENT_ID",
+  "production_application_id": "REPLACE_PRODUCTION_APPLICATION_ID",
+  "r2_account_id": "REPLACE_R2_ACCOUNT_ID",
+  "state_bucket": "REPLACE_STATE_BUCKET",
+  "infisical": {
+    "site_url": "https://infisical.example.test",
+    "project_id": "REPLACE_INFISICAL_PROJECT_ID",
+    "environment": "REPLACE_INFISICAL_ENVIRONMENT",
+    "path": "/REPLACE_SECRET_PATH"
+  },
+  "runtime": {
+    "APP_BUCKET_NAME_EXPENSE_BILL": "REPLACE_TEST_GCS_BUCKET",
+    "APP_BUCKET_NAME_TRANSFER_METHODS": "REPLACE_TEST_GCS_BUCKET",
+    "MAIL_SENDER_MAIL": "REPLACE_TEST_SENDER",
+    "MAIL_SENDER_NAME": "Cashus Preview",
+    "OAUTH_GOOGLE_CLIENT_ID": "REPLACE_TEST_OAUTH_CLIENT_ID",
+    "LANGFUSE_BASE_URL": "REPLACE_NON_PRODUCTION_URL",
+    "LANGFUSE_PUBLIC_KEY": "REPLACE_PREVIEW_PROJECT_PUBLIC_KEY",
+    "LLM_BASE_URL": "REPLACE_NON_PRODUCTION_URL",
+    "LLM_MODEL": "REPLACE_MODEL"
+  },
+  "frontend": {
+    "VITE_APP_ENV": "development",
+    "VITE_SUPPORT_EMAIL": "REPLACE_SUPPORT_ADDRESS"
+  }
+}

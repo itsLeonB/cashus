@@ -14,3 +14,14 @@ Thumbs.db
 
 .mcp.json
 mcp.json
+
+# Preview credentials and OpenTofu working files (keep provider lockfiles).
+.preview/
+**/.terraform/
+**/__pycache__/
+**/*.tfstate*
+**/*.tfplan
+**/*.tfvars
+**/*.tfvars.json
+infra/preview/config.local.json
+crash.log

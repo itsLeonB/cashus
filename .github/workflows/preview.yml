@@ -25,8 +25,8 @@ permissions:
 
 env:
   GITHUB_TOKEN: ${{ github.token }}
-  PREVIEW_CONFIG_JSON: ${{ vars.PREVIEW_CONFIG_JSON }}
-  DOKPLOY_HOST: ${{ vars.DOKPLOY_HOST }}
+  PREVIEW_CONFIG_JSON: ${{ secrets.PREVIEW_CONFIG_JSON }}
+  DOKPLOY_HOST: ${{ secrets.DOKPLOY_HOST }}
   DOKPLOY_TOKEN: ${{ secrets.DOKPLOY_TOKEN }}
   CF_CLIENT_ID: ${{ secrets.CF_CLIENT_ID }}
   CF_CLIENT_SECRET: ${{ secrets.CF_CLIENT_SECRET }}

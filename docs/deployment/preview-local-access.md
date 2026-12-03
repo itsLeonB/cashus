@@ -1,0 +1,126 @@
+# Access previews locally
+
+- Scope: operator access, inspection, manual changes and recovery
+- Automatic preview behavior: [PR previews](preview-environments.md)
+- Production/shared resources: never import, change or delete through preview state
+
+## Prepare local access
+
+1. Use trusted infrastructure code; never execute unreviewed PR scripts with management credentials.
+2. Install Python 3.12+, curl, Git and OpenTofu 1.12.12; verify the release checksum.
+3. Obtain the existing public preview config; save it as ignored `infra/preview/config.local.json` without overwriting working settings.
+4. Export the credentials below; reuse the existing backend and state-encryption key.
+5. Keep a recovery copy of that key outside the app secret scope; never replace it to retry.
+
+- Config fields: [example](../../infra/preview/config.example.json); real values: local file only, never force-add
+- Provider pins: [versions](../../infra/preview/versions.tf), [checksums](../../infra/preview/.terraform.lock.hcl)
+- Existing runtime secrets: preview Infisical scope; discovery reads names only, Dokploy resolves references
+- Local tools: `/usr/bin/python3` for working TLS; `/usr/bin/openssl` for HTTPS tests
+- Set `TOFU` if the pinned binary is outside `PATH`; unset `TF_LOG*`
+
+| Service | Environment variables |
+| --- | --- |
+| Dokploy | `DOKPLOY_HOST`, `DOKPLOY_TOKEN`; optional paired `CF_CLIENT_ID` / `CF_CLIENT_SECRET` |
+| Infisical, Neon, Vercel | `INFISICAL_TOKEN`, `NEON_API_KEY`, `VERCEL_API_TOKEN` |
+| Cloudflare DNS | `CLOUDFLARE_API_TOKEN`: Zone Read and DNS Edit for the preview zone |
+| R2 state | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`: bucket Object Read/Write, including locks |
+| Encryption | `CASHUS_PREVIEW_STATE_KEY`: existing passphrase, at least 32 characters |
+
+- PR inspection commands: also export `GITHUB_TOKEN` with repository metadata/PR access
+- Never copy management credentials into PR code, containers, state, plans, logs or commits
+
+## Inspect without changes
+
+- Run from the trusted repository root
+- Example PR: `123`; replace with the actual PR number
+- `--dry-run`: API/state reads only; no infrastructure or comment changes
+
+```sh
+config=infra/preview/config.local.json
+pr=123
+
+/usr/bin/python3 scripts/preview_pr.py discover --config "$config" --dry-run
+/usr/bin/python3 scripts/preview_pr.py reconcile \
+  --config "$config" --pr "$pr" --dry-run
+```
+
+## Run the manual lifecycle
+
+- Obtain approval for the target PR and shared-service use before mutation
+- `plan`: writes a remote lock; read-only cloud approval is insufficient
+- Builds: branch HEAD, not SHA-pinned; components may resolve different commits
+
+1. Check access and prepare branch/head metadata:
+
+   ```sh
+   /usr/bin/python3 scripts/preview.py check --config "$config"
+   branch=feature/example
+   requested_sha=your_full_40_character_sha
+   ```
+
+2. Replace `requested_sha` with the full lowercase Git SHA; inspect the plan:
+
+   ```sh
+   /usr/bin/python3 scripts/preview.py plan --config "$config" \
+     --pr "$pr" --branch "$branch" --requested-sha "$requested_sha"
+   ```
+
+3. Apply approved changes:
+
+   ```sh
+   /usr/bin/python3 scripts/preview.py apply --config "$config" \
+     --pr "$pr" --branch "$branch" --requested-sha "$requested_sha" \
+     --confirm-pr "$pr"
+   ```
+
+4. Retry a failed backend build or migrator: repeat `apply` with `--redeploy`; no resource replacement or data reset.
+5. Destroy approved PR resources, including after source-branch deletion:
+
+   ```sh
+   /usr/bin/python3 scripts/preview.py destroy \
+     --config "$config" --pr "$pr" --confirm-pr "$pr"
+   ```
+
+## Keep state and data safe
+
+- State: `previews/pr-123/terraform.tfstate` + `.tflock`; encrypted state/plans; same bucket/key/encryption key across machines
+- Never reset data or remove retained state to retry; never create another state owner
+- Keep production/permanent resources, shared test services, routing branch and native Vercel deployments outside preview state
+- API/worker may start against an old or missing schema; no migration-success gate or automatic database rollback
+- Readiness: verify app checks and actual migrator exit; green builds/domains alone are insufficient
+
+## Recover failed operations
+
+1. Stop retries; wait for remote builds to finish. Inspect existing state and remote ownership.
+2. Preserve private recovery output: `.preview/pr-123/recovery-*.log` (`0600`, parent `0700`); never upload or paste it.
+3. Recover from `errored.tfstate`, encrypted backups, or the `state` field of the `Emergency state dump` event, with approval.
+4. Verify backend, encryption key, lineage, serial and resource ownership; recover under the native lock, without force-pushing state.
+5. After verified recovery, archive logs privately and remove `cashus-preview:recovery-required` from the bot comment; retry.
+
+| Condition | Required action |
+| --- | --- |
+| Recovery marker | Stop mutations until verified recovery; never delete the comment to bypass it |
+| Hosted runner lost | Missing local logs do not prove successful persistence; inspect remote state |
+| Stale lock | Prove no writer remains before approved `tofu force-unlock`; never delete lock objects manually |
+| Lost encryption key | Recover the key/backup; stop mutations. Keep the old key during an approved rotation |
+| Unsaved resource ID | Verify ownership; import into existing state if supported. Failed/canceled Vercel deployments require approved manual cleanup |
+
+## Verify cleanup
+
+1. Wait for owned queued/running builds; never kill shared host builds.
+2. Back up encrypted state under `previews/pr-123/backups/`; verify restoration/decryption.
+3. Verify stopped app access, service IDs, zero replicas and terminal tasks before database deletion.
+4. Never rotate/drop the shared production role; inspect Docker services, network and volume even after a green destroy.
+5. Retain state/backups until verification; match orphan volumes to full ownership records and prove no service uses them before removal.
+
+- No global pruning or deletion by prefix alone
+- Reopen: inspect remaining resources before recovery; no atomic transaction across GitHub and providers
+- Actual DB/NATS isolation, TLS/auth, alias ownership, lock contention and failure recovery: verify on disposable previews
+
+## Run offline checks
+
+```sh
+make test-scripts PYTHON=/usr/bin/python3
+make test-preview
+make test PYTHON=/usr/bin/python3
+```

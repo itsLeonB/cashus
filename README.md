@@ -17,7 +17,7 @@ See each component's own README for its setup and development commands.
 
 ## Preview deployments
 
-Eligible ready-for-review PRs receive branch-HEAD previews on Dokploy, Neon, Vercel and Cloudflare. See [preview setup and recovery](docs/deployment/preview-environments.md) for GitHub Actions inputs, manual commands and verification limits. Draft transitions retain data; closure starts state-backed cleanup. This replaces the removed Railway tooling.
+Eligible ready-for-review PRs receive automatic full-stack previews. See [preview behavior](docs/deployment/preview-environments.md) or [local access and recovery](docs/deployment/preview-local-access.md).
 
 ## License
 

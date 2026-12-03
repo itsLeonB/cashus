@@ -43,7 +43,6 @@ variable "preview_keys" { type = set(string) }
 variable "runtime_defaults" { type = map(string) }
 variable "frontend_defaults" { type = map(string) }
 variable "frontend_dns_target" { type = string }
-variable "effective_vapid_public_key" { type = string }
 
 locals {
   name          = "cashus-pr-${var.pr_number}"
@@ -52,7 +51,7 @@ locals {
   references = {
     for key in var.preview_keys : key => "$${{vault.${var.settings.secret_provider}.${key}}}"
   }
-  # Blank Turnstile settings override shared keys instead of resolving them.
+  # Blank optional integration settings block shared keys from enabling them.
   runtime = merge(var.runtime_defaults, local.references, {
     APP_PORT                           = "8080"
     APP_CLIENT_URLS                    = "https://${local.frontend_host}"
@@ -72,7 +71,9 @@ locals {
     DB_NAME                            = var.settings.database_name
     DB_PASSWORD                        = "$${{vault.${var.settings.secret_provider}.DB_PASSWORD}}"
     DB_SSL_MODE                        = "verify-full"
-    PUSH_VAPID_PUBLIC_KEY              = var.effective_vapid_public_key
+    PUSH_VAPID_PUBLIC_KEY              = ""
+    PUSH_VAPID_PRIVATE_KEY             = ""
+    PUSH_VAPID_SUBJECT                 = ""
     NATS_URL                           = "nats://preview:${random_password.signing["nats"].result}@${dokploy_application.nats.app_name}:4222"
     FLAG_SUBSCRIPTION_PURCHASE_ENABLED = "false"
     PAYMENT_ENV                        = "sandbox"
@@ -84,7 +85,7 @@ locals {
     VITE_SITE_URL                      = "https://${local.frontend_host}"
     VITE_API_BASE_URL                  = "https://${local.api_host}/api"
     VITE_SUBSCRIPTION_PURCHASE_ENABLED = "false"
-    VITE_VAPID_PUBLIC_KEY              = var.effective_vapid_public_key
+    VITE_VAPID_PUBLIC_KEY              = ""
     VITE_TURNSTILE_SITE_KEY            = ""
   })
   workloads = {

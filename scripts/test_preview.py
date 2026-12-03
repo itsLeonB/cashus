@@ -19,7 +19,6 @@ import urllib.request
 import preview
 
 SCRIPT = Path(__file__).with_name("preview.py")
-VAPID_PUBLIC_KEY = "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
 
 
 class PreviewCLITest(unittest.TestCase):
@@ -103,6 +102,17 @@ class InputBoundaryTest(unittest.TestCase):
         self.assertNotIn("production-password", text)
         self.assertNotIn("production-signing-key", text)
 
+    def test_preview_setup_needs_no_vapid_values_and_ignores_old_placeholders(self):
+        runtime = {key: "fixture" for key in """APP_BUCKET_NAME_EXPENSE_BILL APP_BUCKET_NAME_TRANSFER_METHODS
+MAIL_SENDER_MAIL MAIL_SENDER_NAME OAUTH_GOOGLE_CLIENT_ID LANGFUSE_PUBLIC_KEY LANGFUSE_BASE_URL LLM_BASE_URL LLM_MODEL""".split()}
+        keys = sorted(preview.REQUIRED_SECRETS - {"PUSH_VAPID_PRIVATE_KEY"})
+        for old in ({}, {"PUSH_VAPID_PUBLIC_KEY": "REPLACE_OLD_KEY", "PUSH_VAPID_SUBJECT": "REPLACE_OLD_CONTACT"}):
+            with self.subTest(legacy_values=bool(old)):
+                config = {"runtime": runtime | old, "frontend": {"VITE_VAPID_PUBLIC_KEY": "REPLACE_OLD_KEY"}}
+                inputs = preview.preview_inputs(config, {}, keys)
+                preview.validate_public_values(inputs)
+                self.assertNotIn("PUSH_VAPID_PRIVATE_KEY", inputs["preview_keys"])
+
     def test_missing_duplicate_and_management_keys_fail_closed(self):
         cases = [[], sorted(preview.REQUIRED_SECRETS) + ["DB_PASSWORD"],
                  sorted(preview.REQUIRED_SECRETS | {"DOKPLOY_TOKEN"}),
@@ -120,16 +130,6 @@ class InputBoundaryTest(unittest.TestCase):
         for key in ("project_id", "environment", "path"):
             self.assertTrue("REPLACE" in config["infisical"][key], f"Example must use an Infisical {key} placeholder.")
         self.assertEqual(config["infisical"]["site_url"], "https://infisical.example.test")
-
-    def test_public_key_parser_rejects_private_material_and_normalizes_padding(self):
-        for value in ("not-a-public-key", "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=", ""):
-            inputs = {"runtime_defaults": {"PUSH_VAPID_PUBLIC_KEY": value}, "preview_keys": []}
-            with self.subTest(value=value), self.assertRaises(preview.PreviewError) as caught:
-                preview.resolve_vapid_public_key({}, inputs)
-            if value:
-                self.assertNotIn(value, str(caught.exception))
-        inputs = {"runtime_defaults": {"PUSH_VAPID_PUBLIC_KEY": VAPID_PUBLIC_KEY + "="}, "preview_keys": []}
-        self.assertEqual(preview.resolve_vapid_public_key({}, inputs), VAPID_PUBLIC_KEY)
 
 
 class PlanBoundaryTest(unittest.TestCase):
@@ -292,22 +292,6 @@ class HTTPSBoundaryTest(unittest.TestCase):
             result = subprocess.run([sys.executable, str(SCRIPT), "internal-nats-start"], env=env, text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("/api/docker.getConfig?containerId=container", [path for path, _ in requests])
-
-    def test_effective_vapid_public_key_comes_from_the_preview_override(self):
-        replies = {"/api/v4/secrets/PUSH_VAPID_PUBLIC_KEY": (200, {"secret": {
-            "secretKey": "PUSH_VAPID_PUBLIC_KEY", "secretValueHidden": False, "secretValue": VAPID_PUBLIC_KEY}})}
-        with self.upstream(replies) as (origin, requests):
-            config = {"infisical": {"site_url": origin, "project_id": "preview", "environment": "staging", "path": "/"}}
-            inputs = {"runtime_defaults": {"PUSH_VAPID_PUBLIC_KEY": "stale-config-key"},
-                      "frontend_defaults": {"VITE_VAPID_PUBLIC_KEY": "stale-config-key"},
-                      "preview_keys": ["PUSH_VAPID_PUBLIC_KEY"]}
-            with patch.dict(os.environ, {"INFISICAL_TOKEN": "metadata-and-public-key-access"}):
-                self.assertEqual(preview.resolve_vapid_public_key(config, inputs), VAPID_PUBLIC_KEY)
-        self.assertEqual(len(requests), 1)
-        query = urllib.parse.parse_qs(requests[0][0].split("?", 1)[1])
-        self.assertEqual(query["viewSecretValue"], ["true"])
-        self.assertEqual(query["expandSecretReferences"], ["false"])
-        self.assertNotIn("PUSH_VAPID_PRIVATE_KEY", requests[0][0])
 
     def test_discovery_requests_names_only_and_returns_every_preview_key(self):
         replies = {}

@@ -20,11 +20,10 @@ mock_provider "random" {
 }
 
 variables {
-  pr_number                  = 35
-  source_branch              = "feature/test"
-  requested_sha              = "1111111111111111111111111111111111111111"
-  frontend_dns_target        = "current-target.example.test"
-  effective_vapid_public_key = "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+  pr_number           = 35
+  source_branch       = "feature/test"
+  requested_sha       = "1111111111111111111111111111111111111111"
+  frontend_dns_target = "current-target.example.test"
   settings = {
     dokploy_project_id    = "permanent-dokploy-project"
     github_id             = "permanent-github-connection"
@@ -43,7 +42,7 @@ variables {
     FLAG_SUBSCRIPTION_PURCHASE_ENABLED = "false"
   }
   frontend_defaults = { VITE_VAPID_PUBLIC_KEY = "public-test-key" }
-  preview_keys      = ["DB_PASSWORD", "APP_TIMEOUT", "APP_CLIENT_URLS", "AUTH_SECRET_KEY", "PUSH_VAPID_PUBLIC_KEY"]
+  preview_keys      = ["DB_PASSWORD", "APP_TIMEOUT", "APP_CLIENT_URLS", "AUTH_SECRET_KEY", "PUSH_VAPID_PUBLIC_KEY", "PUSH_VAPID_PRIVATE_KEY", "PUSH_VAPID_SUBJECT"]
 }
 
 run "merge_and_domains" {
@@ -57,8 +56,8 @@ run "merge_and_domains" {
     error_message = "Only an unused per-PR selector may control automatic domain assignment, never the shared source branch."
   }
   assert {
-    condition     = local.runtime.PUSH_VAPID_PUBLIC_KEY == local.frontend.VITE_VAPID_PUBLIC_KEY && local.runtime.PUSH_VAPID_PUBLIC_KEY != "$${{vault.cashus-preview.PUSH_VAPID_PUBLIC_KEY}}"
-    error_message = "Both apps must use the same resolved public VAPID key, not a backend-only override or an unresolved frontend reference."
+    condition     = local.runtime.PUSH_VAPID_PUBLIC_KEY == "" && local.runtime.PUSH_VAPID_PRIVATE_KEY == "" && local.runtime.PUSH_VAPID_SUBJECT == "" && local.frontend.VITE_VAPID_PUBLIC_KEY == ""
+    error_message = "Push must stay disabled in both apps even when shared settings contain VAPID keys."
   }
   assert {
     condition     = local.runtime.APP_TIMEOUT == "$${{vault.cashus-preview.APP_TIMEOUT}}"

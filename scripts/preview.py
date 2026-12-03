@@ -2,8 +2,6 @@
 """Trusted manual preview tooling. Run with Python 3.12+ and OpenTofu 1.12.12."""
 
 import argparse
-import base64
-import binascii
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hmac
@@ -49,7 +47,7 @@ OTEL_GO_X_CARDINALITY_LIMIT FLAG_SUBSCRIPTION_PURCHASE_ENABLED
 """.split())
 REQUIRED_SECRETS = frozenset("""
 MAIL_API_KEY OAUTH_GOOGLE_CLIENT_SECRET GOOGLE_SERVICE_ACCOUNT LLM_API_KEY LANGFUSE_SECRET_KEY
-PUSH_VAPID_PRIVATE_KEY PAYMENT_SERVER_KEY DB_PASSWORD
+PAYMENT_SERVER_KEY DB_PASSWORD
 """.split())
 
 
@@ -303,35 +301,15 @@ def discover_keys(config, endpoint, key):
     return [s["secretKey"] for s in entries]
 
 
-def resolve_vapid_public_key(config, inputs):
-    name = "PUSH_VAPID_PUBLIC_KEY"
-    value = inputs["runtime_defaults"].get(name, "")
-    if name in inputs["preview_keys"]:
-        scope = config["infisical"]
-        query = urllib.parse.urlencode({"projectId": scope["project_id"], "environment": scope["environment"],
-            "secretPath": scope["path"], "viewSecretValue": "true", "expandSecretReferences": "false", "includeImports": "false"})
-        record = json_api(https_origin(scope["site_url"]) + "/api/v4/secrets/" + name + "?" + query,
-                          {"Authorization": "Bearer " + secret_env("INFISICAL_TOKEN")})["secret"]
-        if record.get("secretKey") != name or record.get("secretValueHidden") is not False:
-            raise PreviewError("Cannot read the effective public VAPID key. Permit value reads for this public key only.")
-        value = record.get("secretValue", "")
-    try:
-        decoded = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
-    except (binascii.Error, TypeError, ValueError):
-        raise PreviewError("Supply a valid base64url public VAPID key; value withheld.") from None
-    if len(decoded) != 65 or decoded[0] != 4:
-        raise PreviewError("Public VAPID key must encode an uncompressed 65-byte P-256 public key; value withheld.")
-    return base64.urlsafe_b64encode(decoded).decode().rstrip("=")
-
-
 def validate_public_values(inputs):
     required = """APP_BUCKET_NAME_EXPENSE_BILL APP_BUCKET_NAME_TRANSFER_METHODS MAIL_SENDER_MAIL MAIL_SENDER_NAME
-OAUTH_GOOGLE_CLIENT_ID PUSH_VAPID_PUBLIC_KEY PUSH_VAPID_SUBJECT LANGFUSE_PUBLIC_KEY LANGFUSE_BASE_URL LLM_BASE_URL LLM_MODEL""".split()
+OAUTH_GOOGLE_CLIENT_ID LANGFUSE_PUBLIC_KEY LANGFUSE_BASE_URL LLM_BASE_URL LLM_MODEL""".split()
     available = set(inputs["runtime_defaults"]) | set(inputs["preview_keys"])
     missing = set(required) - available
     if missing:
         raise PreviewError("Supply test-service config keys: " + ", ".join(sorted(missing)))
-    runtime = {key: value for key, value in inputs["runtime_defaults"].items() if key not in inputs["preview_keys"]}
+    runtime = {key: value for key, value in inputs["runtime_defaults"].items()
+               if key not in inputs["preview_keys"] and key not in {"PUSH_VAPID_PUBLIC_KEY", "PUSH_VAPID_SUBJECT"}}
     frontend = {key: value for key, value in inputs["frontend_defaults"].items()
                 if key not in {"VITE_VAPID_PUBLIC_KEY", "VITE_SUBSCRIPTION_PURCHASE_ENABLED", "VITE_TURNSTILE_SITE_KEY"}}
     for values in (runtime, frontend):
@@ -405,14 +383,13 @@ def lifecycle(args, config, endpoint, proxy_key):
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]+[a-z0-9]", base):
         raise PreviewError("Invalid base domain.")
     if destroying:
-        inputs = {"runtime_defaults": {}, "frontend_defaults": {}, "preview_keys": [], "effective_vapid_public_key": ""}
+        inputs = {"runtime_defaults": {}, "frontend_defaults": {}, "preview_keys": []}
         target = "unused.invalid"
     else:
         if dokploy_call(endpoint, proxy_key, "settings.getDokployVersion") != "v0.31.4":
             raise PreviewError("Installed Dokploy version differs from the reviewed v0.31.4 pin.")
         defaults = production_defaults(config, endpoint, proxy_key)
         inputs = preview_inputs(config, defaults, discover_keys(config, endpoint, proxy_key))
-        inputs["effective_vapid_public_key"] = resolve_vapid_public_key(config, inputs)
         validate_public_values(inputs)
         target = cloud_preflight(config)
     if args.command == "check":

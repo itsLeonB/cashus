@@ -82,20 +82,17 @@ key during installation; the lockfile records its release checksums.
 1. Copy `infra/preview/config.example.json` to `infra/preview/config.local.json`
    only if the local file does not exist. Replace the deployment placeholders and
    sample Infisical URL with your actual inputs. Keep existing local settings.
-   Replace the test-service `REPLACE` values with public test-service settings. Use GCS bucket
-   names, not an S3 endpoint. The Google account also needs OCR permissions and
-   must not grant production storage writes. Set `PUSH_VAPID_PUBLIC_KEY` to match
-   the preview private key; the tooling supplies this same effective public key
-   to both backend and frontend. Check permanent IDs and the Dokploy
-   ingress IP against the intended account.
+   Replace the test-service `REPLACE` values with public test-service settings.
+   Use GCS bucket names, not an S3 endpoint. The Google account also needs OCR
+   permissions and must not grant production storage writes. Check permanent IDs
+   and the Dokploy ingress IP against the intended account.
 2. Keep secret values in the preview Infisical scope: `MAIL_API_KEY`,
    `OAUTH_GOOGLE_CLIENT_SECRET`, `GOOGLE_SERVICE_ACCOUNT`, `LLM_API_KEY`,
-   `LANGFUSE_SECRET_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PAYMENT_SERVER_KEY`,
-   `DB_PASSWORD`; `FLAG_CLIENT_KEY` is optional. Use test credentials, a sandbox
-   payment key, and the explicitly approved inherited DB
-   password. The backend still requires a payment key when purchases are disabled.
-   If this scope also overrides `PUSH_VAPID_PUBLIC_KEY`, permit value reads for
-   that public key alone. Discovery still requests names only for private keys.
+   `LANGFUSE_SECRET_KEY`, `PAYMENT_SERVER_KEY`, `DB_PASSWORD`;
+   `FLAG_CLIENT_KEY` is optional. Use test credentials, a sandbox payment key,
+   and the explicitly approved inherited DB password. The backend still requires
+   a payment key when purchases are disabled. Discovery requests names only;
+   Dokploy resolves the required values at deploy time.
 3. Export management access in the trusted operator environment only:
    `DOKPLOY_HOST`, `DOKPLOY_TOKEN`, optional paired `CF_CLIENT_ID`/`CF_CLIENT_SECRET`,
    `INFISICAL_TOKEN`, `NEON_API_KEY`, `VERCEL_API_TOKEN`, `CLOUDFLARE_API_TOKEN`,
@@ -117,21 +114,20 @@ key during installation; the lockfile records its release checksums.
 5. Register the exact Google callback for each test preview:
    `https://pr-N.cashus.online/auth/google/callback`. Google does not support
    wildcard redirect URIs. The tooling generates URLs but does not manage Google
-   client registration. Turnstile is off in previews: generated backend
-   `AUTH_TURNSTILE_SECRET_KEY` and frontend `VITE_TURNSTILE_SITE_KEY` are both empty.
-   This overrides shared/inherited keys, hides the widget and uses the backend's
-   existing no-op verifier. Neither key is needed for preview setup. A legacy
-   frontend entry in local config is ignored. Production and push stay unchanged.
+   client registration.
+
+Turnstile and push need no preview keys. The generated configuration leaves
+`AUTH_TURNSTILE_SECRET_KEY`, all three `PUSH_VAPID_*` fields,
+`VITE_TURNSTILE_SITE_KEY` and `VITE_VAPID_PUBLIC_KEY` empty. This overrides shared
+or inherited values, uses the backend's existing disabled paths, and hides the
+frontend controls. Legacy local Turnstile/VAPID entries are ignored. Copied push
+subscriptions are not cleared. Production settings stay unchanged.
 
 Do not put generated URLs, DB hosts, NATS credentials, cookie settings, or signing
-keys in the shared scope. Private values remain runtime references; generated
-settings win over shared overrides. The public VAPID key is an explicit exception:
-if the scope overrides it, the tooling reads that public value, checks its encoded
-public-key shape, and distributes one snapshot to both apps. A private-key value
-or an unreadable override fails before deployment, never falls back to stale
-config. `VITE_VAPID_PUBLIC_KEY` in frontend config is no longer needed; generated
-settings replace it. No `PREVIEW_` prefix is needed. Use one flat folder without
-imports; duplicate names fail closed.
+keys in the shared scope. Required private values remain runtime references;
+generated settings win over shared overrides. Infisical discovery never requests
+secret values, including public VAPID material. No `PREVIEW_` prefix is needed.
+Use one flat folder without imports; duplicate names fail closed.
 
 ## Configuration boundary
 
@@ -144,18 +140,17 @@ No production application/environment data source enters OpenTofu state.
 
 Generated settings include DB/NATS endpoints, URLs, secure API-host-scoped cookies,
 independent auth/admin keys, disabled payments, sandbox payments, disabled
-Turnstile and disabled OpenTelemetry. The migrator gets DB/migration config only.
+Turnstile, disabled push and disabled OpenTelemetry. The migrator gets DB/migration
+config only.
 Public frontend values use Vercel's per-deployment build environment; `VITE_*`
 values are not secrets.
 Vercel supplies the current CNAME target through its registered base-domain config.
 The PR owns only its DNS records and domain/alias, never the parent registration.
 
-Preflight checks names, configuration, and the effective public VAPID key, not
-private values, provider delivery restrictions or GCS IAM grants. Missing secret
-names fail before deployment. Shared key rotation still needs a coordinated
-redeploy with a matching private key; public-key parsing does not prove the pair.
-Actual credential permissions, matching key pairs and required provider values
-still need the live checks below. Keep the preview scope limited to test values.
+Preflight checks names and configuration, not private values, provider delivery
+restrictions or GCS IAM grants. Missing required secret names fail before
+deployment. Actual credential permissions and required provider values still need
+the live checks below. Keep the preview scope limited to test values.
 
 ## Commands
 
@@ -239,9 +234,10 @@ a substitute for the S3 conditional-write lock.
   one PR cannot access the other's NATS credentials/messages. Test storage cleanup.
 - [ ] Verify production cookie scope and old-cookie handling, HTTPS, explicit
   CORS, password login, exact registered OAuth callbacks and frontend build URLs.
-  Verify the effective built/runtime VAPID key and test-service permissions,
-  including GCS/OCR. Check that two PRs on the same source branch keep their own
-  aliases through either build and through a production/native Vercel build.
+  Verify push stays off in the frontend and backend, and check test-service
+  permissions, including GCS/OCR. Check that two PRs on the same source branch
+  keep their own aliases through either build and through a production/native
+  Vercel build.
 - [ ] Prove R2 lock contention between two operator processes and CI/manual clients
   on the same isolated test key. Verify stale-lock recovery, encrypted state/plan
   bytes, backup restore/decryption, and refusal with a wrong/missing recovery key.
@@ -259,10 +255,11 @@ only gate. The inherited DB role/password may also access live production if
 reachable. Distinct hosts do not provide credential isolation. Cleanup never
 rotates/drops that role or changes production configuration.
 
-Test mail keys and separate VAPID keys do not prove real-recipient isolation.
-Mail recipients stay unchanged and push attempts remain possible. Shared test
-assets can affect other previews; shared OCR/LLM/Langfuse use can incur charges.
-No per-PR quotas/accounts, asset copies, delivery guards or access gate were added.
+Test mail keys do not prove real-recipient isolation. Mail recipients stay
+unchanged. This setup disables web push through empty credentials; verify the
+deployed configuration. Shared test assets can affect other previews; shared
+OCR/LLM/Langfuse use can incur charges. No per-PR quotas/accounts, asset copies,
+new delivery-control flags or access gate were added.
 
 ## Offline checks
 

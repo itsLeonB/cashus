@@ -209,6 +209,16 @@ def queued_builds(app_ids, endpoint, key):
                and job.get("state") not in ("completed", "failed") for job in jobs)
 
 
+def deployments_active(app_id, endpoint, key):
+    try:
+        deployments = preview.dokploy_call(endpoint, key, "deployment.all", {"applicationId": app_id})
+    except preview.NotFoundError:
+        return False
+    if not isinstance(deployments, list):
+        raise PreviewError("Remote build status is unknown.")
+    return any(deployment.get("status") not in ("done", "error", "cancelled") for deployment in deployments)
+
+
 def stop_access(apps, number, endpoint, key, guard):
     for app_id, app_name in apps.items():
         if (not re.fullmatch(r"[A-Za-z0-9_-]+", app_id)
@@ -225,17 +235,27 @@ def stop_access(apps, number, endpoint, key, guard):
                 raise PreviewError("Stop target does not match owned local application state.")
             if queued_builds({app_id}, endpoint, key):
                 raise PreviewError("A remote build is queued; cleanup must retry after it finishes.")
-            deployments = preview.dokploy_call(endpoint, key, "deployment.all", {"applicationId": app_id})
-            if not isinstance(deployments, list) or any(d.get("status") not in ("done", "error", "cancelled") for d in deployments):
+            if deployments_active(app_id, endpoint, key):
                 raise PreviewError("Remote builds may still be active; cleanup must retry after they finish.")
+        history = preview.dokploy_call(endpoint, key, "docker.getServiceContainersByAppName", {"appName": app_name})
+        service_ids = set()
+        for entry in history:
+            task = preview.inspect_object(preview.dokploy_call(endpoint, key, "docker.getConfig", {"containerId": entry["containerId"]}))
+            if task.get("ID") != entry["containerId"] or not re.fullmatch(r"[A-Za-z0-9_-]+", task.get("ServiceID", "")):
+                raise PreviewError("Stop target task identity is unverified.")
+            service_ids.add(task["ServiceID"])
+        if len(service_ids) != 1:
+            raise PreviewError("Stop target has no unambiguous service ID; retain state and inspect.")
+        service_id = service_ids.pop()
+        if app is not None:
             guard()
             preview.dokploy_call(endpoint, key, "application.stop", payload={"applicationId": app_id})
-        service = preview.dokploy_call(endpoint, key, "docker.getConfig", {"containerId": app_name})
+        service = preview.dokploy_call(endpoint, key, "docker.getConfig", {"containerId": service_id})
         if service in (None, "", [], {}):
             # The installed API also returns null on inspect errors, not only absence.
             raise PreviewError("Service absence is unverified; retain state and inspect before cleanup.")
         service = preview.inspect_object(service)
-        if (service.get("Spec", {}).get("Name") != app_name
+        if (service.get("ID") != service_id or service.get("Spec", {}).get("Name") != app_name
                 or service.get("Spec", {}).get("Mode", {}).get("Replicated", {}).get("Replicas") != 0):
             raise PreviewError("Owned app access has not stopped; refusing database deletion.")
         tasks = preview.dokploy_call(endpoint, key, "docker.getServiceContainersByAppName", {"appName": app_name})
@@ -303,7 +323,7 @@ class Infrastructure:
                                requested_sha=current.sha if current else None)
         recovery = Path(preview.__file__).resolve().parent.parent / ".preview" / f"pr-{self.number}"
         if command != "inspect" and any(recovery.glob("recovery-*.log")):
-            raise PreviewError("Private recovery output exists; recover state before retrying mutations.")
+            raise preview.StateRecoveryError("Private recovery output exists; recover state before retrying mutations.")
         return preview.lifecycle(args, self.config, self.endpoint, self.key, guard=guard, quiet=True)
 
     def inspect(self):
@@ -353,13 +373,7 @@ class Infrastructure:
             active = queued_builds(app_ids, self.endpoint, self.key) if app_ids else False
             for resource in resources.values():
                 if resource["type"] == "dokploy_application":
-                    try:
-                        deployments = preview.dokploy_call(self.endpoint, self.key, "deployment.all", {"applicationId": resource["values"]["id"]})
-                    except preview.NotFoundError:
-                        continue
-                    if not isinstance(deployments, list):
-                        raise PreviewError("Remote build status is unknown.")
-                    active |= any(d.get("status") not in ("done", "error", "cancelled") for d in deployments)
+                    active |= deployments_active(resource["values"]["id"], self.endpoint, self.key)
             if not active:
                 return
             if time.monotonic() >= deadline:
@@ -459,6 +473,7 @@ class Changed(Exception):
 def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
     if not dry_run and github.recovery_required(number):
         raise PreviewError("State recovery is required; refusing further mutation.")
+    started = False
     for _ in range(5):
         current = github.current(number)
         if cleanup_only and current.action != "destroy":
@@ -479,11 +494,13 @@ def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
             if current.action == "retain":
                 status = infra.report()
                 guard()
-                if status != "No preview resources in state.":
+                if status != "No preview resources in state." or started:
                     github.comment(number, "Preview retained; no deployment while draft or ineligible.\n" + status)
                 return
-            github.comment(number, ("Preview cleanup in progress." if current.action == "destroy"
+            # Persist before mutation: interruption or a later comment failure cannot erase the barrier.
+            github.comment(number, RECOVERY_MARKER + "\n" + ("Preview cleanup in progress." if current.action == "destroy"
                                     else "Preview deployment in progress.") + metadata)
+            started = True
             if current.action == "destroy":
                 infra.destroy(guard)
                 result = "OpenTofu cleanup finished; app access stopped. Runtime-object removal remains unverified; encrypted state and backups retained. Inspect Docker remnants before closing cleanup acceptance."
@@ -511,6 +528,7 @@ def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
                 continue
             github.comment(number, "Preview incomplete: deployment or cleanup failed. State retained; inspect the trusted run.\n" + details + metadata)
             raise PreviewError("PR preview incomplete; raw errors withheld. Retain state and inspect before retry.") from None
+    github.comment(number, "PR kept changing at safe execution boundaries; state retained. A later run will reconcile current metadata.")
     raise PreviewError("PR kept changing; state retained. A later event or reconciliation must retry.")
 
 

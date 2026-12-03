@@ -156,15 +156,16 @@ class InventoryTest(unittest.TestCase):
 
 
 class StopAccessTest(unittest.TestCase):
-    def test_stop_requires_owned_app_and_zero_running_tasks(self):
+    def test_stop_inspects_the_task_service_id_not_the_same_named_image(self):
         app = {"applicationId": "app-api", "appName": "cashus-pr-123-api-random"}
-        responses = [app, [], [], None,
+        responses = [app, [], [], [{"containerId": "task"}], {"ID": "task", "ServiceID": "service"}, None,
                      {"ID": "service", "Spec": {"Name": app["appName"], "Mode": {"Replicated": {"Replicas": 0}}}},
                      [{"containerId": "task"}],
                      {"ID": "task", "ServiceID": "service", "Status": {"State": "shutdown"}}]
         with patch.object(preview, "dokploy_call", side_effect=responses) as api:
             preview_pr.stop_access({"app-api": app["appName"]}, 123, "http://proxy", "key", lambda: None)
-        self.assertEqual(api.call_args_list[3].args[2], "application.stop")
+        self.assertEqual(api.call_args_list[5].args[2], "application.stop")
+        self.assertEqual(api.call_args_list[6].args[3], {"containerId": "service"})
 
     def test_active_deployments_block_cleanup_without_killing_builds(self):
         app = {"applicationId": "app-api", "appName": "cashus-pr-123-api-random"}
@@ -183,7 +184,8 @@ class StopAccessTest(unittest.TestCase):
 
     def test_zero_replicas_with_running_task_does_not_authorize_db_deletion(self):
         name = "cashus-pr-123-api-random"
-        responses = [{"applicationId": "app-api", "appName": name}, [], [], None,
+        responses = [{"applicationId": "app-api", "appName": name}, [], [], [{"containerId": "task"}],
+                     {"ID": "task", "ServiceID": "service"}, None,
                      {"ID": "service", "Spec": {"Name": name, "Mode": {"Replicated": {"Replicas": 0}}}},
                      [{"containerId": "task"}],
                      {"ID": "task", "ServiceID": "service", "Status": {"State": "running"}}]
@@ -202,6 +204,18 @@ class RuntimeTest(unittest.TestCase):
 
 
 class InfrastructureTest(unittest.TestCase):
+    def test_private_recovery_files_keep_the_durable_barrier_required(self):
+        fixture = test_preview_safety.PreviewSafetyCLITest()
+        with fixture.cli() as (root, env, _), patch.dict(os.environ, env), \
+                patch.object(preview, "__file__", str(root / "scripts/preview.py")):
+            recovery = root / ".preview/pr-123"
+            recovery.mkdir(parents=True)
+            (recovery / "recovery-fixture.log").write_text("private-state")
+            infra = preview_pr.Infrastructure(preview.load_config(root / "config.json"), 123, "proxy", "key")
+            with self.assertRaises(preview.StateRecoveryError):
+                infra.run("destroy")
+            self.assertFalse((root / "calls.jsonl").exists())
+
     def test_execution_boundary_blocks_real_cli_apply_after_planning(self):
         fixture = test_preview_safety.PreviewSafetyCLITest()
         with fixture.cli() as (root, env, _), patch.dict(os.environ, env), \
@@ -288,6 +302,34 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(applied, ["b" * 40])
         self.assertIn("b" * 40, github.comment.call_args.args[1])
 
+    def test_many_pushes_leave_a_safe_retry_not_a_recovery_block(self):
+        github, infra = services()
+        revision = 0
+
+        def current(number):
+            nonlocal revision
+            revision += 1
+            return preview_pr.Current("deploy", "feature/test", f"{revision:040x}")
+
+        github.current.side_effect = current
+        infra.apply.side_effect = lambda current, guard: guard()
+        with self.assertRaises(preview_pr.PreviewError):
+            preview_pr.reconcile(github, infra, 123)
+        self.assertIn("safe execution boundaries", github.comment.call_args.args[1])
+        self.assertNotIn(preview_pr.RECOVERY_MARKER, github.comment.call_args.args[1])
+
+    def test_draft_before_first_apply_clears_its_own_unused_barrier(self):
+        github, infra = services()
+        opened = preview_pr.Current("deploy", "feature/test", "a" * 40)
+        draft = preview_pr.Current("retain")
+        github.current.side_effect = [opened, draft, draft, draft]
+        infra.apply.side_effect = lambda current, guard: guard()
+        infra.report.return_value = "No preview resources in state."
+        preview_pr.reconcile(github, infra, 123)
+        self.assertIn(preview_pr.RECOVERY_MARKER, github.comment.call_args_list[0].args[1])
+        self.assertNotIn(preview_pr.RECOVERY_MARKER, github.comment.call_args.args[1])
+        self.assertEqual(github.comment.call_count, 2)
+
     def test_close_during_creation_converges_to_destroy(self):
         github, infra = services()
         opened = preview_pr.Current("deploy", "feature/test", "a" * 40)
@@ -354,6 +396,7 @@ class ReconcileTest(unittest.TestCase):
         infra.apply.side_effect = preview.StateRecoveryError("private-recovery-path")
         with self.assertRaises(preview_pr.PreviewError):
             preview_pr.reconcile(github, infra, 123)
+        self.assertIn(preview_pr.RECOVERY_MARKER, github.comment.call_args_list[0].args[1])
         self.assertIn(preview_pr.RECOVERY_MARKER, github.comment.call_args.args[1])
         self.assertNotIn("private-recovery-path", str(github.comment.call_args))
         github.recovery_required.return_value = True
@@ -362,6 +405,39 @@ class ReconcileTest(unittest.TestCase):
             preview_pr.reconcile(github, infra, 123)
         infra.apply.assert_not_called()
         infra.destroy.assert_not_called()
+
+    def test_failed_prewrite_barrier_never_starts_mutation(self):
+        github, infra = services()
+        github.current.return_value = preview_pr.Current("deploy", "feature/test", "a" * 40)
+        github.comment.side_effect = preview_pr.PreviewError("comment API unavailable")
+        with self.assertRaises(preview_pr.PreviewError):
+            preview_pr.reconcile(github, infra, 123)
+        infra.apply.assert_not_called()
+        infra.destroy.assert_not_called()
+
+    def test_interruption_or_failed_recovery_comment_leaves_the_prewrite_barrier(self):
+        for error in (KeyboardInterrupt(), preview.StateRecoveryError("private-state")):
+            github, infra = services()
+            github.current.return_value = preview_pr.Current("deploy", "feature/test", "a" * 40)
+            saved = []
+
+            def comment(number, body):
+                if saved:
+                    raise preview_pr.PreviewError("comment API unavailable")
+                saved.append(body)
+
+            github.comment.side_effect = comment
+            github.recovery_required.side_effect = lambda number: bool(saved and preview_pr.RECOVERY_MARKER in saved[0])
+            infra.apply.side_effect = error
+            with self.subTest(error=type(error).__name__):
+                with self.assertRaises((KeyboardInterrupt, preview_pr.PreviewError)):
+                    preview_pr.reconcile(github, infra, 123)
+                self.assertIn(preview_pr.RECOVERY_MARKER, saved[0])
+                infra.reset_mock()
+                with self.assertRaises(preview_pr.PreviewError):
+                    preview_pr.reconcile(github, infra, 123)
+                infra.apply.assert_not_called()
+                infra.destroy.assert_not_called()
 
 
 if __name__ == "__main__":

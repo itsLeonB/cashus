@@ -551,9 +551,14 @@ def nats_runtime_healthy(app, endpoint, key):
     # shortcut: inspect at most ten tasks; add history paging if NATS updates exceed this bound.
     for entry in tasks[:10]:
         try:
-            task = inspect_object(dokploy_call(endpoint, key, "docker.getConfig", {"containerId": entry["containerId"]}))
+            task = dokploy_call(endpoint, key, "docker.getConfig", {"containerId": entry["containerId"]})
+            if task in (None, "", [], {}):
+                return False
+            task = inspect_object(task)
         except NotFoundError:
             return False
+        if task.get("ID") != entry["containerId"]:
+            raise PreviewError("NATS runtime task does not match its listed identity.")
         status = task.get("Status", {})
         if status.get("State") != "running":
             continue
@@ -563,7 +568,10 @@ def nats_runtime_healthy(app, endpoint, key):
             raise PreviewError("NATS runtime service does not match its owned application.")
         container_id = status["ContainerStatus"]["ContainerID"]
         try:
-            container = inspect_object(dokploy_call(endpoint, key, "docker.getConfig", {"containerId": container_id}))
+            container = dokploy_call(endpoint, key, "docker.getConfig", {"containerId": container_id})
+            if container in (None, "", [], {}):
+                return False
+            container = inspect_object(container)
         except NotFoundError:
             return False
         if container.get("Id") != container_id:

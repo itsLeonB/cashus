@@ -405,7 +405,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
             "/api/application.deploy": (200, None),
             "/api/application.one": (200, app),
             "/api/docker.getServiceContainersByAppName": (200, [{"containerId": "task"}]),
-            "/api/docker.getConfig?containerId=task": (200, {"ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
+            "/api/docker.getConfig?containerId=task": (200, {"ID": "task", "ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
             "/api/docker.getConfig?containerId=service": (200, {"ID": "service", "Spec": {"Name": "owned-nats"}}),
             "/api/docker.getConfig?containerId=container": (200, {"Id": "container", "State": {"Running": True, "Health": {"Status": "healthy"}}}),
         }
@@ -447,22 +447,29 @@ class HTTPSBoundaryTest(unittest.TestCase):
             self.assertIn("NATS deployment failed", result.stderr)
         self.assertFalse(any(path.startswith("/api/docker.") for path, _ in requests))
 
-    def test_nats_refreshes_after_only_confirmed_task_or_container_disappearance(self):
+    def test_nats_refreshes_after_empty_or_not_found_task_or_container_results(self):
+        responses = [(404, {"code": "NOT_FOUND", "message": "private-inspect-detail"}),
+                     (200, None), (200, {}), (200, []), (200, "")]
         for missing in ("task", "container"):
-            with self.subTest(missing=missing):
-                app, replies = self.nats_replies()
-                path = "/api/docker.getConfig?containerId=" + missing
-                healthy = replies[path]
-                replies[path] = (404, {"code": "NOT_FOUND", "message": "private-inspect-detail"})
-                with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
-                    self.assertFalse(preview.nats_runtime_healthy(app, endpoint, key))
-                    replies[path] = healthy
-                    self.assertTrue(preview.nats_runtime_healthy(app, endpoint, key))
-                self.assertEqual(sum(p.startswith("/api/docker.getServiceContainersByAppName") for p, _ in requests), 2)
+            for response in responses:
+                with self.subTest(missing=missing, response=response):
+                    app, replies = self.nats_replies()
+                    path = "/api/docker.getConfig?containerId=" + missing
+                    healthy = replies[path]
+                    replies[path] = response
+                    with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                        self.assertFalse(preview.nats_runtime_healthy(app, endpoint, key))
+                        replies[path] = healthy
+                        self.assertTrue(preview.nats_runtime_healthy(app, endpoint, key))
+                    self.assertEqual(sum(p.startswith("/api/docker.getServiceContainersByAppName") for p, _ in requests), 2)
 
     def test_nats_inspection_errors_and_identity_mismatches_stay_fatal(self):
         cases = [("task", 500, {"code": "INTERNAL_SERVER_ERROR"}),
-                 ("task", 200, None), ("service", 404, {"code": "NOT_FOUND"}),
+                 ("task", 200, "malformed"), ("task", 200, False), ("task", 200, 0),
+                 ("task", 200, {"ID": "foreign", "ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
+                 ("service", 200, None), ("service", 200, {}),
+                 ("service", 404, {"code": "NOT_FOUND"}),
+                 ("service", 200, {"ID": "foreign", "Spec": {"Name": "owned-nats"}}),
                  ("service", 200, {"ID": "service", "Spec": {"Name": "foreign-nats"}}),
                  ("container", 200, {"Id": "foreign", "State": {"Running": True, "Health": {"Status": "healthy"}}})]
         for target, status, body in cases:

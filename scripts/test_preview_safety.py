@@ -25,8 +25,7 @@ class PreviewSafetyCLITest(unittest.TestCase):
             for name in ("preview.py", "dokploy_diagnostics.py"):
                 shutil.copyfile(SCRIPT.with_name(name), root / "scripts" / name)
             binary = root / "tofu"
-            binary.write_text('''#!/usr/bin/python3
-import json, os, pathlib, sys, time
+            binary.write_text(f"#!{sys.executable}\n" + '''import json, os, pathlib, sys, time
 args = sys.argv[1:]
 if args and args[0].startswith("-chdir="): args.pop(0)
 command = args[0]
@@ -37,11 +36,12 @@ entry = {"command":command, "args":args, "data":os.environ.get("TF_DATA_DIR"),
  "session_token_present":"AWS_SESSION_TOKEN" in os.environ,
  "encryption":os.environ.get("TF_ENCRYPTION", "")}
 with open(os.environ["PREVIEW_TEST_RECORD"], "a") as f: f.write(json.dumps(entry)+"\\n")
-if command == "init" and os.environ.get("PREVIEW_TEST_CONCURRENT"):
+if command == "init":
  data = pathlib.Path(os.environ["TF_DATA_DIR"]); data.mkdir(parents=True, exist_ok=True)
- marker = data / "initializing"
- fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
- time.sleep(0.5); os.close(fd); marker.unlink()
+ if os.environ.get("PREVIEW_TEST_CONCURRENT"):
+  marker = data / "initializing"
+  fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+  time.sleep(0.5); os.close(fd); marker.unlink()
 if command == "show":
  print(json.dumps({"resource_changes":[{"mode":"managed","type":"neon_branch","address":"neon_branch.preview","change":{"actions":["delete"]}}]}))
 if command == "apply":
@@ -71,6 +71,10 @@ if command == "apply":
     def calls(self, root):
         return [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
 
+    def test_fake_tofu_uses_the_interpreter_running_the_tests(self):
+        with self.cli() as (_, env, _):
+            self.assertEqual(Path(env["TOFU"]).read_text().splitlines()[0], "#!" + sys.executable)
+
     def test_r2_does_not_inherit_an_aws_session_token(self):
         with self.cli() as (root, env, command):
             env["AWS_SESSION_TOKEN"] = "unrelated-session-token"
@@ -86,7 +90,7 @@ if command == "apply":
             paths = [Path(call["data"]) for call in self.calls(root) if call["command"] == "init"]
             self.assertNotEqual(paths[0], paths[1])
             self.assertTrue(all(path.parent.parent == root / ".preview/pr-123" for path in paths))
-            self.assertTrue(all(not path.exists() for path in paths))
+            self.assertTrue(all(not path.parent.exists() for path in paths))
 
     def test_same_pr_commands_can_initialize_at_once(self):
         with self.cli() as (root, env, command):

@@ -48,8 +48,8 @@ keys. Names and retained resources do not depend on source revision.
 2. **NATS start:** `terraform_data.nats_start` tracks the app/mount/config trigger.
    It submits NATS with a unique deployment title after the mount exists. That
    deployment must finish before an owned running Swarm task/container passes
-   the JetStream health check. Only confirmed task/container disappearance causes
-   another poll; invalid responses and ownership mismatches stop the operation.
+   the JetStream health check. Empty or `NOT_FOUND` task/container results cause
+   another poll; malformed responses and ownership mismatches stop the operation.
    Retries reuse the application. This is not a migration/release coordinator. No public NATS or
    monitoring ports exist.
 3. **Explicit backend retry:** Dokploy can save app settings after a failed build,

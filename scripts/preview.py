@@ -59,6 +59,10 @@ class PreviewError(Exception):
     """A fixed diagnostic that excludes credentials and cloud response bodies."""
 
 
+class NotFoundError(PreviewError):
+    """A confirmed upstream HTTP 404 with the NOT_FOUND API code."""
+
+
 def https_origin(value):
     url = urllib.parse.urlsplit(value)
     if (url.scheme != "https" or not url.hostname or url.username or url.password
@@ -91,6 +95,13 @@ def http_request(url, headers, method="GET", body=None):
             raise PreviewError(f"API transport failed (curl exit {result.returncode}); details withheld.")
         if not result.stdout.isdigit() or not 200 <= int(result.stdout) < 300:
             status = result.stdout if re.fullmatch(r"[0-9]{3}", result.stdout) else "unknown"
+            if status == "404":
+                try:
+                    error = json.loads(response.read_bytes())
+                except ValueError:
+                    error = None
+                if isinstance(error, dict) and error.get("code") == "NOT_FOUND":
+                    raise NotFoundError("API request failed (HTTP 404); response body withheld.")
             raise PreviewError(f"API request failed (HTTP {status}); response body withheld.")
         return response.read_bytes()
 
@@ -136,10 +147,14 @@ def dokploy_proxy(origin, credentials):
                 if body is not None and len(body) != length:
                     raise ValueError
                 data = http_request(origin + self.path, upstream_headers, self.command, body)
+                status = 200
+            except NotFoundError:
+                data = b'{"code":"NOT_FOUND","message":"Not found"}'
+                status = 404
             except (PreviewError, OSError, ValueError):
                 self.send_error(502, "Upstream API request failed; details withheld")
                 return
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -239,7 +254,24 @@ def secret_env(name):
 
 
 def env_entries(text):
-    return dict(re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$", text or "", re.MULTILINE))
+    # Dokploy uses dotenv: quoted values can span lines and contain apparent keys.
+    pattern = r'''^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$'''
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if "\u2028" in text or "\u2029" in text:
+        raise PreviewError("Unsupported dotenv line separators in production settings.")
+    # JavaScript whitespace includes BOM but not Python's extra control characters.
+    whitespace = " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000\ufeff"
+    pattern = pattern.replace(r"\s", "[" + re.escape(whitespace) + "]")
+    entries = {}
+    for match in re.finditer(pattern, text, re.MULTILINE | re.ASCII):
+        value = (match[2] or "").strip(whitespace)
+        quote = value[:1]
+        if len(value) >= 2 and quote in ("'", '"', "`") and value[-1] == quote:
+            value = value[1:-1]
+        if quote == '"':
+            value = value.replace("\\n", "\n").replace("\\r", "\r")
+        entries[match[1]] = value
+    return entries
 
 
 def production_defaults(config, endpoint, key):
@@ -255,12 +287,12 @@ def production_defaults(config, endpoint, key):
     source = env_entries(app.get("env"))
 
     def resolve(name):
-        value = source.get(name, "").strip().strip("\"'")
+        value = source.get(name, "").strip()
         for _ in range(5):
             match = re.fullmatch(r"\$\{\{\s*(project|environment)\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}", value)
             if not match:
                 break
-            value = scopes[match[1]].get(match[2], "").strip().strip("\"'")
+            value = scopes[match[1]].get(match[2], "").strip()
         if "${{" in value or any(c in value for c in "\r\n\0"):
             raise PreviewError(f"Cannot safely resolve allowed production setting {name}.")
         return value
@@ -270,7 +302,11 @@ def production_defaults(config, endpoint, key):
     for name, field in (("DB_USER", "database_user"), ("DB_NAME", "database_name")):
         if resolve(name) != config["settings"][field]:
             raise PreviewError(f"Configured {field} does not match the inherited production identity.")
-    cookie_domain = resolve("AUTH_COOKIE_DOMAIN").lstrip(".").lower()
+    raw_cookie_domain = resolve("AUTH_COOKIE_DOMAIN").lower()
+    cookie_domain = raw_cookie_domain.removeprefix(".")
+    if raw_cookie_domain and (len(cookie_domain) > 253 or not re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", cookie_domain)):
+        raise PreviewError("Cannot safely parse the production cookie domain.")
     base = config["settings"].get("base_domain", "cashus.online").lower()
     preview_host = "api-pr-1." + base
     if cookie_domain and (preview_host == cookie_domain or preview_host.endswith("." + cookie_domain)):
@@ -369,10 +405,20 @@ def cloud_preflight(config):
     return targets[0]["value"].rstrip(".")
 
 
-def run_tofu(binary, module, arguments, env):
+def run_tofu(binary, module, arguments, env, recovery_dir=None):
     result = subprocess.run([binary, "-chdir=" + str(module), *arguments], env=env,
-                            text=True, capture_output=True)
+                            text=True, encoding="utf-8", errors="replace", capture_output=True)
     if result.returncode:
+        if recovery_dir is not None and re.search(r"Failed\s+to\s+persist\s+state\s+to\s+backend", result.stdout + result.stderr):
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="recovery-", suffix=".log",
+                                                 dir=recovery_dir, delete=False) as recovery:
+                    recovery.write(result.stdout + "\n" + result.stderr)
+                    recovery.flush()
+                    os.fsync(recovery.fileno())
+            except OSError:
+                raise PreviewError("State persistence failed and recovery output could not be saved. Do not retry; remote state may be incomplete.") from None
+            raise PreviewError(f"State persistence failed. Private recovery output: {recovery.name}. Do not retry until state recovery is complete.")
         raise PreviewError(f"OpenTofu {arguments[0]} failed (exit {result.returncode}); raw output withheld, remote state retained.")
     return result.stdout
 
@@ -430,11 +476,11 @@ def lifecycle(args, config, endpoint, proxy_key):
         if args.branch.startswith("cashus-preview-alias/"):
             raise PreviewError("The cashus-preview-alias/ namespace is reserved for non-built domain selectors.")
         result = subprocess.run(["git", "check-ref-format", "--branch", args.branch], capture_output=True)
-        if result.returncode:
-            raise PreviewError("Invalid source branch.")
+        if result.returncode or result.stdout.strip() != args.branch.encode():
+            raise PreviewError("Invalid source branch; use its literal name, not checkout shorthand.")
     binary = os.environ.get("TOFU", "tofu")
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("TF_", "DOKPLOY_", "CF_CLIENT_", "INFISICAL_", "R2_", "CASHUS_PREVIEW_STATE_"))}
+           if key != "AWS_SESSION_TOKEN" and not key.startswith(("TF_", "DOKPLOY_", "CF_CLIENT_", "INFISICAL_", "R2_", "CASHUS_PREVIEW_STATE_"))}
     env.update({"DOKPLOY_ENDPOINT": endpoint, "DOKPLOY_API_KEY": proxy_key, "TF_IN_AUTOMATION": "1",
                 "AWS_ACCESS_KEY_ID": secret_env("R2_ACCESS_KEY_ID"), "AWS_SECRET_ACCESS_KEY": secret_env("R2_SECRET_ACCESS_KEY")})
     for name in ("NEON_API_KEY", "VERCEL_API_TOKEN", "CLOUDFLARE_API_TOKEN"):
@@ -445,12 +491,13 @@ def lifecycle(args, config, endpoint, proxy_key):
     passphrase = secret_env("CASHUS_PREVIEW_STATE_KEY")
     if len(passphrase) < 32:
         raise PreviewError("CASHUS_PREVIEW_STATE_KEY must have at least 32 characters; back it up before use.")
-    env["TF_ENCRYPTION"] = 'key_provider "pbkdf2" "preview" { passphrase = ' + json.dumps(passphrase) + ' }'
+    literal = json.dumps(passphrase, ensure_ascii=False).replace("${", "$${").replace("%{", "%%{")
+    env["TF_ENCRYPTION"] = 'key_provider "pbkdf2" "preview" { passphrase = ' + literal + ' }'
     root = Path(__file__).resolve().parent.parent
     module = root / "infra" / "preview"
     workspace = root / ".preview" / f"pr-{args.pr}"
     workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
-    env["TF_DATA_DIR"] = str(workspace / "data")
+    workspace.chmod(0o700)
     backend = {"bucket": config["state_bucket"], "key": f"previews/pr-{args.pr}/terraform.tfstate", "region": "auto",
                "endpoints": {"s3": f"https://{config['r2_account_id']}.r2.cloudflarestorage.com"},
                "use_path_style": True, "use_lockfile": True, "skip_credentials_validation": True,
@@ -462,6 +509,7 @@ def lifecycle(args, config, endpoint, proxy_key):
     # Plans stay encrypted; input files contain references/public defaults, never resolved secrets.
     with tempfile.TemporaryDirectory(prefix="run-", dir=workspace) as directory:
         directory = Path(directory)
+        env["TF_DATA_DIR"] = str(directory / "data")
         backend_path = directory / "backend.json"
         variables = directory / "inputs.tfvars.json"
         plan = directory / "preview.tfplan"
@@ -476,7 +524,7 @@ def lifecycle(args, config, endpoint, proxy_key):
         print(json.dumps({"pr": args.pr, "changes": actions}))
         if args.command == "plan":
             return
-        run_tofu(binary, module, ["apply", "-input=false", "-lock-timeout=60s", str(plan)], env)
+        run_tofu(binary, module, ["apply", "-input=false", "-lock-timeout=60s", str(plan)], env, recovery_dir=workspace)
         if destroying:
             print("OpenTofu destroy finished. Keep encrypted remote state until live resource cleanup is verified.")
         else:
@@ -502,7 +550,10 @@ def nats_runtime_healthy(app, endpoint, key):
     tasks = dokploy_call(endpoint, key, "docker.getServiceContainersByAppName", {"appName": app["appName"]})
     # shortcut: inspect at most ten tasks; add history paging if NATS updates exceed this bound.
     for entry in tasks[:10]:
-        task = inspect_object(dokploy_call(endpoint, key, "docker.getConfig", {"containerId": entry["containerId"]}))
+        try:
+            task = inspect_object(dokploy_call(endpoint, key, "docker.getConfig", {"containerId": entry["containerId"]}))
+        except NotFoundError:
+            return False
         status = task.get("Status", {})
         if status.get("State") != "running":
             continue
@@ -511,8 +562,13 @@ def nats_runtime_healthy(app, endpoint, key):
         if service.get("ID") != service_id or service.get("Spec", {}).get("Name") != app["appName"]:
             raise PreviewError("NATS runtime service does not match its owned application.")
         container_id = status["ContainerStatus"]["ContainerID"]
-        container = inspect_object(dokploy_call(endpoint, key, "docker.getConfig", {"containerId": container_id}))
-        if (container.get("Id") == container_id and container.get("State", {}).get("Running")
+        try:
+            container = inspect_object(dokploy_call(endpoint, key, "docker.getConfig", {"containerId": container_id}))
+        except NotFoundError:
+            return False
+        if container.get("Id") != container_id:
+            raise PreviewError("NATS runtime container does not match its owned task.")
+        if (container.get("State", {}).get("Running")
                 and container.get("State", {}).get("Health", {}).get("Status") == "healthy"):
             return True
     return False
@@ -564,14 +620,27 @@ def internal_operation(command):
     app_id = secret_env("PREVIEW_APPLICATION_ID")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", app_id):
         raise PreviewError("Invalid owned NATS application ID.")
-    dokploy_call(endpoint, key, "application.deploy", payload={"applicationId": app_id})
+    # Deploy returns no ID; the title binds the queued job to this submission.
+    title = "cashus-preview-nats-" + secrets.token_hex(16)
+    dokploy_call(endpoint, key, "application.deploy", payload={"applicationId": app_id, "title": title})
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         app = dokploy_call(endpoint, key, "application.one", {"applicationId": app_id})
-        if app.get("applicationStatus") == "done" and nats_runtime_healthy(app, endpoint, key):
-            return
-        if app.get("applicationStatus") == "error":
-            raise PreviewError("NATS deployment failed; preserve state and retry explicitly.")
+        if app.get("applicationId") != app_id:
+            raise PreviewError("NATS deployment application identity does not match PR state.")
+        matches = [d for d in dokploy_call(endpoint, key, "deployment.all", {"applicationId": app_id}) if d.get("title") == title]
+        if len(matches) > 1:
+            raise PreviewError("NATS deployment identity is ambiguous; retain state.")
+        deployment = matches[0] if matches else None
+        if deployment:
+            if (deployment.get("applicationId") != app_id
+                    or not re.fullmatch(r"[A-Za-z0-9_-]+", deployment.get("deploymentId") or "")):
+                raise PreviewError("NATS deployment does not match its submitted application.")
+            if deployment.get("status") == "error" or app.get("applicationStatus") == "error":
+                raise PreviewError("NATS deployment failed; preserve state and retry explicitly.")
+            if (deployment.get("status") == "done" and app.get("applicationStatus") == "done"
+                    and nats_runtime_healthy(app, endpoint, key)):
+                return
         time.sleep(5)
     raise PreviewError("NATS deployment status timed out; server work may continue. Retain state.")
 

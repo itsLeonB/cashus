@@ -289,6 +289,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
                 headers = dict(self.headers)
                 if hasattr(self, "requested_id"):
                     headers["Test-Application-Id"] = self.requested_id
+                    headers["Test-Deployment-Title"] = self.requested_title
                 requests.append((self.path, headers))
                 route = self.path.split("?", 1)[0]
                 status, payload = replies[self.path] if self.path in replies else replies[route]
@@ -302,7 +303,9 @@ class HTTPSBoundaryTest(unittest.TestCase):
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                self.requested_id = json.loads(body).get("applicationId", "")
+                payload = json.loads(body)
+                self.requested_id = payload.get("applicationId", "")
+                self.requested_title = payload.get("title", "")
                 self.do_GET()
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -352,6 +355,20 @@ class HTTPSBoundaryTest(unittest.TestCase):
                     self.assertNotIn("must-not-print", str(caught.exception))
                 self.assertEqual(len(requests), 1)
 
+    def test_proxy_preserves_only_confirmed_not_found_without_private_details(self):
+        for status, code, expected in ((404, "NOT_FOUND", 404), (404, "OTHER", 502), (500, "NOT_FOUND", 502)):
+            with self.subTest(status=status, code=code), self.upstream({
+                "/api/application.one": (status, {"code": code, "message": "private-error-detail"})
+            }) as (origin, _), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                request = urllib.request.Request(endpoint + "/api/application.one", headers={"x-api-key": key})
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(request, timeout=3)
+                self.assertEqual(caught.exception.code, expected)
+                body = caught.exception.read().decode()
+                self.assertNotIn("private-error-detail", body)
+                if expected == 404:
+                    self.assertEqual(json.loads(body)["code"], "NOT_FOUND")
+
     def test_same_revision_redeploy_requests_all_owned_backends_together(self):
         barrier = threading.Barrier(3)
 
@@ -382,20 +399,79 @@ class HTTPSBoundaryTest(unittest.TestCase):
                 preview.redeploy_apps(apps, "owned-env", "feature/test", endpoint, key)
         self.assertFalse(any(path == "/api/application.deploy" for path, _ in requests))
 
-    def test_nats_start_checks_runtime_health_not_just_green_deployment(self):
-        replies = {
+    def nats_replies(self):
+        app = {"applicationId": "nats-app", "appName": "owned-nats", "applicationStatus": "done"}
+        return app, {
             "/api/application.deploy": (200, None),
-            "/api/application.one": (200, {"applicationId": "nats-app", "appName": "owned-nats", "applicationStatus": "done"}),
+            "/api/application.one": (200, app),
             "/api/docker.getServiceContainersByAppName": (200, [{"containerId": "task"}]),
             "/api/docker.getConfig?containerId=task": (200, {"ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
             "/api/docker.getConfig?containerId=service": (200, {"ID": "service", "Spec": {"Name": "owned-nats"}}),
             "/api/docker.getConfig?containerId=container": (200, {"Id": "container", "State": {"Running": True, "Health": {"Status": "healthy"}}}),
         }
+
+    def test_nats_start_checks_the_submitted_deployment_not_a_previous_healthy_task(self):
+        _, replies = self.nats_replies()
+        polls = []
+
+        def deployments():
+            title = next(headers["Test-Deployment-Title"] for path, headers in requests if path == "/api/application.deploy")
+            polls.append(title)
+            if len(polls) == 1:
+                return [{"deploymentId": "old", "applicationId": "nats-app", "title": "previous", "status": "done"}]
+            return [{"deploymentId": "new", "applicationId": "nats-app", "title": title, "status": "done"}]
+
+        replies["/api/deployment.all"] = (200, deployments)
+        with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+            env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID="nats-app")
+            result = subprocess.run([sys.executable, str(SCRIPT), "internal-nats-start"], env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(polls), 2)
+        self.assertTrue(polls[0])
+        paths = [path.split("?", 1)[0] for path, _ in requests]
+        self.assertGreater(paths.index("/api/docker.getServiceContainersByAppName"),
+                           [i for i, path in enumerate(paths) if path == "/api/deployment.all"][1])
+
+    def test_new_nats_deployment_error_is_fatal_even_with_an_old_healthy_task(self):
+        _, replies = self.nats_replies()
+
+        def deployments():
+            title = next(headers["Test-Deployment-Title"] for path, headers in requests if path == "/api/application.deploy")
+            return [{"deploymentId": "new", "applicationId": "nats-app", "title": title, "status": "error"}]
+
+        replies["/api/deployment.all"] = (200, deployments)
         with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
             env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID="nats-app")
             result = subprocess.run([sys.executable, str(SCRIPT), "internal-nats-start"], env=env, text=True, capture_output=True, timeout=10)
-            self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("/api/docker.getConfig?containerId=container", [path for path, _ in requests])
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("NATS deployment failed", result.stderr)
+        self.assertFalse(any(path.startswith("/api/docker.") for path, _ in requests))
+
+    def test_nats_refreshes_after_only_confirmed_task_or_container_disappearance(self):
+        for missing in ("task", "container"):
+            with self.subTest(missing=missing):
+                app, replies = self.nats_replies()
+                path = "/api/docker.getConfig?containerId=" + missing
+                healthy = replies[path]
+                replies[path] = (404, {"code": "NOT_FOUND", "message": "private-inspect-detail"})
+                with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                    self.assertFalse(preview.nats_runtime_healthy(app, endpoint, key))
+                    replies[path] = healthy
+                    self.assertTrue(preview.nats_runtime_healthy(app, endpoint, key))
+                self.assertEqual(sum(p.startswith("/api/docker.getServiceContainersByAppName") for p, _ in requests), 2)
+
+    def test_nats_inspection_errors_and_identity_mismatches_stay_fatal(self):
+        cases = [("task", 500, {"code": "INTERNAL_SERVER_ERROR"}),
+                 ("task", 200, None), ("service", 404, {"code": "NOT_FOUND"}),
+                 ("service", 200, {"ID": "service", "Spec": {"Name": "foreign-nats"}}),
+                 ("container", 200, {"Id": "foreign", "State": {"Running": True, "Health": {"Status": "healthy"}}})]
+        for target, status, body in cases:
+            with self.subTest(target=target, status=status, body=body):
+                app, replies = self.nats_replies()
+                replies["/api/docker.getConfig?containerId=" + target] = (status, body)
+                with self.upstream(replies) as (origin, _), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                    with self.assertRaises((preview.PreviewError, preview.ProbeError)):
+                        preview.nats_runtime_healthy(app, endpoint, key)
 
     def test_discovery_requests_names_only_and_returns_every_preview_key(self):
         replies = {}
@@ -414,6 +490,38 @@ class HTTPSBoundaryTest(unittest.TestCase):
         self.assertEqual(query["includeImports"], ["false"])
         self.assertEqual(query["recursive"], ["false"])
         self.assertEqual(query["environment"], ["staging"])
+
+    def test_production_cookie_scope_uses_dotenv_comments_and_quotes(self):
+        cases = [("AUTH_COOKIE_DOMAIN=cashus.online # narrower.invalid", False),
+                 ("\ufeffAUTH_COOKIE_DOMAIN=cashus.online", False),
+                 ("\ufeffAUTH_COOKIE_DOMAIN=api.cashus.online # narrow", True),
+                 ("AUTH_COOKIE_DOMAIN=api.cashus.online\n\x1cPRIVATE='\nAUTH_COOKIE_DOMAIN=cashus.online\n'", False),
+                 ("# comment\u2028AUTH_COOKIE_DOMAIN=cashus.online", False),
+                 ("AUTH_COOKIE_DOMAIN=.cashus.online#comment", False),
+                 ('export AUTH_COOKIE_DOMAIN="cashus.online" # comment', False),
+                 ('AUTH_COOKIE_DOMAIN=`cashus.online` # comment', False),
+                 ('AUTH_COOKIE_DOMAIN=cashus.online\nPRIVATE=\'line one\nAUTH_COOKIE_DOMAIN=api.cashus.online\nline three\'', False),
+                 ("AUTH_COOKIE_DOMAIN=api.cashus.online # narrow", True),
+                 ('export AUTH_COOKIE_DOMAIN="api.cashus.online" # narrow', True),
+                 ("AUTH_COOKIE_DOMAIN='api.cashus.online' # narrow", True),
+                 ('AUTH_COOKIE_DOMAIN=`api.cashus.online` # narrow', True),
+                 ('AUTH_COOKIE_DOMAIN="api.cashus.online#invalid"', False),
+                 ('AUTH_COOKIE_DOMAIN="api.cashus.online" trailing', False)]
+        for cookie, allowed in cases:
+            with self.subTest(cookie=cookie):
+                project = {"projectId": "project", "env": "DB_USER=owner\nDB_NAME=cashus\nFLAG_SUBSCRIPTION_PURCHASE_ENABLED=false\n" + cookie,
+                           "environments": [{"environmentId": "prod"}]}
+                source = "\n".join(f"{key}=${{{{project.{key}}}}}" for key in
+                                   ("DB_USER", "DB_NAME", "FLAG_SUBSCRIPTION_PURCHASE_ENABLED", "AUTH_COOKIE_DOMAIN"))
+                replies = {"/api/project.all": (200, [project]), "/api/application.one": (200, {"environmentId": "prod", "env": source})}
+                config = {"settings": {"dokploy_project_id": "project", "database_user": "owner", "database_name": "cashus"},
+                          "production_environment_id": "prod", "production_application_id": "api"}
+                with self.upstream(replies) as (origin, _), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                    if allowed:
+                        preview.production_defaults(config, endpoint, key)
+                    else:
+                        with self.assertRaises(preview.PreviewError):
+                            preview.production_defaults(config, endpoint, key)
 
     def test_production_defaults_are_filtered_before_returning(self):
         project = {"projectId": "project", "env": "DB_PASSWORD=private-production-password\nAUTH_COOKIE_DOMAIN=api.cashus.online\nFLAG_SUBSCRIPTION_PURCHASE_ENABLED=false\nDB_USER=owner\nDB_NAME=cashus\nAPP_TIMEOUT=10s", "environments": [{"environmentId": "prod"}]}

@@ -46,9 +46,11 @@ keys. Names and retained resources do not depend on source revision.
    no request/response data. It uses the existing curl transport: the installed
    Access endpoint rejects urllib requests. This proxy owns no cloud resources.
 2. **NATS start:** `terraform_data.nats_start` tracks the app/mount/config trigger.
-   It deploys NATS after the mount exists, then checks an owned running Swarm
-   task/container with a healthy JetStream HTTP health check. Retries reuse the
-   application. This is not a migration/release coordinator. No public NATS or
+   It submits NATS with a unique deployment title after the mount exists. That
+   deployment must finish before an owned running Swarm task/container passes
+   the JetStream health check. Only confirmed task/container disappearance causes
+   another poll; invalid responses and ownership mismatches stop the operation.
+   Retries reuse the application. This is not a migration/release coordinator. No public NATS or
    monitoring ports exist.
 3. **Explicit backend retry:** Dokploy can save app settings after a failed build,
    then skip redeployment on an unchanged reapply. `apply --redeploy` creates a
@@ -185,11 +187,9 @@ Set `TOFU` if the pinned binary is not on PATH.
 `123` is an example PR number, not CASH-35's issue number. Obtain approval for the
 actual disposable PR targets and shared-host use before any mutation. Plan also
 writes a transient remote lock; read-only cloud approval does not authorize it.
-The CLI prints resource actions, never raw plans/provider errors. It captures raw
-provider output without writing it to logs, blocks `TF_LOG`, removes inherited
-`TF_CLI_ARGS`, uses a 60-second lock wait, and never disables locking. State and
-saved plans enforce native AES-GCM encryption; the key is not a variable or backend
-credential. Private temporary input files contain public settings/references only.
+The CLI prints resource actions, never raw plans/provider errors. It blocks `TF_LOG`, removes inherited `TF_CLI_ARGS` and command-specific variants, and never disables locking. Each run initializes its own temporary `TF_DATA_DIR`; the remote lock protects state writes, with a 60-second wait.
+
+State and saved plans enforce native AES-GCM encryption; the key is not a variable or backend credential. Private temporary input files contain public settings/references only. Ordinary failures keep captured output in memory; state-write failures keep private recovery output as described below.
 
 An ordinary same-revision reapply should have no deploy changes, but it does not
 retry a build that failed after Dokploy saved its settings. Use `--redeploy` for
@@ -211,11 +211,15 @@ leave the previous frontend available; verify this against the real account.
 
 ## Recovery and state safety
 
-A failed/interrupted operation keeps remote state. Remote builds can continue
-when the CLI stops. Inspect the server and current state before retry. The update
-plan guard rejects deletion/replacement of retained DB, NATS, network and other
-resources; only frontend deployment replacement, NATS-start triggers and explicit
-backend-retry markers may replace during updates. There is no reset command.
+A failed operation can leave remote state incomplete if the final write fails. Remote builds can continue when the CLI stops. Inspect the server and current state before retry; never reset state to retry.
+
+For a state-write failure, the CLI saves captured recovery output in `.preview/pr-N/recovery-*.log` with mode `0600`. The PR directory uses mode `0700`; run-directory cleanup leaves the recovery file intact. This file can contain secrets and OpenTofu’s emitted emergency state: never upload it or paste its contents into logs.
+
+**Do not retry apply or destroy until state recovery is complete.** Check OpenTofu’s `errored.tfstate` backup or extract its emergency JSON privately from the recovery file. With approval, initialize a fresh private `TF_DATA_DIR` using the same R2 bucket/key and encryption key, then verify lineage, serial and resource ownership before recovery under the native lock. Do not force-push state or create a second state owner.
+
+The update guard rejects deletion/replacement of retained DB, NATS, network and other resources. Only frontend deployments, NATS-start triggers, frontend TLS-readiness markers and explicit backend-retry markers may replace during updates.
+
+Find orphaned preview volumes by the `cashus-pr-N-` prefix, with `N` set to the PR number. Before removal, match the full owner-suffixed name against retained PR state and confirm no running service uses it. A prefix match alone does not prove ownership; remove only the confirmed PR volume with approval, never prune globally.
 
 Back up the encrypted R2 object before destruction and test restoration/decryption
 with the recovery key. Keep closed-PR state until cleanup is verified. No bucket

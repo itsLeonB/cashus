@@ -44,6 +44,8 @@ test-frontend:
 test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
 
+unexport $(filter TF_CLI_ARGS TF_CLI_ARGS_%,$(.VARIABLES))
+
 test-preview:
 	@set -eu; data=$$(mktemp -d); trap 'rm -rf "$$data"' EXIT; \
 	export TF_DATA_DIR="$$data"; \

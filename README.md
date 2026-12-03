@@ -17,7 +17,7 @@ See each component's own README for its setup and development commands.
 
 ## Preview deployments
 
-CASH-35 adds manual OpenTofu previews on Dokploy, Neon, Vercel and Cloudflare. See [`docs/deployment/preview-environments.md`](docs/deployment/preview-environments.md) for setup, commands and the live checks that remain open. Automatic PR previews belong to CASH-36; the old Railway workflow has been removed.
+Eligible ready-for-review PRs receive branch-HEAD previews on Dokploy, Neon, Vercel and Cloudflare. See [preview setup and recovery](docs/deployment/preview-environments.md) for GitHub Actions inputs, manual commands and verification limits. Draft transitions retain data; closure starts state-backed cleanup. This replaces the removed Railway tooling.
 
 ## License
 

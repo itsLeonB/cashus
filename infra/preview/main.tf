@@ -185,6 +185,18 @@ resource "terraform_data" "nats_start" {
   }
 }
 
+# On destroy, apps disappear before this barrier and the DB disappears after it.
+resource "terraform_data" "database_guard" {
+  input = { pr = var.pr_number }
+  provisioner "local-exec" {
+    when        = destroy
+    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview_pr.py"]
+    command     = "internal-closed-check"
+    environment = { PREVIEW_PR_NUMBER = tostring(self.input.pr) }
+  }
+  depends_on = [neon_endpoint.preview]
+}
+
 resource "dokploy_application" "workload" {
   for_each        = local.workloads
   environment_id  = dokploy_environment.preview.id
@@ -208,7 +220,24 @@ resource "dokploy_application" "workload" {
   detach_dokploy_network = each.key != "api"
   replicas               = 1
   swarm                  = each.key == "migrator" ? { restart_policy = { condition = "none" } } : null
-  depends_on             = [terraform_data.nats_start]
+  depends_on             = [terraform_data.nats_start, terraform_data.database_guard]
+}
+
+# Stop and verify access under the state lock before provider deletion starts.
+resource "terraform_data" "access_guard" {
+  input = {
+    pr   = var.pr_number
+    apps = { for role, app in dokploy_application.workload : role => { id = app.id, name = app.app_name } }
+  }
+  provisioner "local-exec" {
+    when        = destroy
+    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview_pr.py"]
+    command     = "internal-stop"
+    environment = {
+      PREVIEW_PR_NUMBER = tostring(self.input.pr)
+      PREVIEW_STOP_APPS = jsonencode(self.input.apps)
+    }
+  }
 }
 
 # Failed provider deploys can save unchanged settings. Explicit retries keep app IDs and storage.

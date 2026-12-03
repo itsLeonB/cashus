@@ -1,16 +1,12 @@
-# Manual PR previews (CASH-35)
+# Manage PR previews
 
-Use trusted infrastructure code, not an unreviewed PR checkout. This tooling runs
-on an operator's machine. Dokploy and Vercel build the PR source branch remotely.
-No automatic PR trigger is part of this change. CASH-36 owns that later work.
-The old Railway workflow and setup wizard have been removed.
+Use this guide to configure automatic previews, run the manual lifecycle, and recover failed operations. GitHub Actions and operators execute trusted infrastructure code. Dokploy and Vercel build the PR source branch remotely. Neither uses PR infrastructure code. This replaces the removed Railway workflow and setup wizard.
 
 ## Current status
 
 Local CLI/HTTPS tests and mocked OpenTofu plans cover configuration boundaries,
 merge order, private-network settings, finite migrator settings, and retry guards.
-They do not prove a live create/update/destroy cycle. The acceptance checklist below
-stays open until approved disposable tests pass.
+They do not prove a live create/update/destroy cycle. The owner confirmed that manual lifecycle acceptance passed before CASH-36 implementation. The checklist below records the original manual checks, not new automatic-workflow test evidence. Automatic workflow dispatch, credentials and race handling still need live verification.
 
 Read-only setup checks found Dokploy v0.31.4, the Cashus Neon/Vercel projects,
 the configured preview Infisical scope with a project-wide assignment, configured
@@ -159,6 +155,47 @@ restrictions or GCS IAM grants. Missing required secret names fail before
 deployment. Actual credential permissions and required provider values still need
 the live checks below. Keep the preview scope limited to test values.
 
+## Configure automatic previews
+
+The owner confirmed the manual lifecycle gate before enabling this workflow. Configure repository inputs after merging the trusted code to `main`. No first-deployment approval or protected GitHub environment applies.
+
+1. Set repository variable `PREVIEW_CONFIG_JSON` to your existing trusted `config.local.json` content. Set `DOKPLOY_HOST` as a repository variable. Do not put credentials in either value.
+2. Add the management secrets from installation step 3 as repository secrets with those exact names. `DOKPLOY_HOST` stays a variable; `CF_CLIENT_ID` and `CF_CLIENT_SECRET` remain optional and paired. Use the same R2 bucket, state key and state-encryption passphrase as manual runs. The workflow supplies its own `GITHUB_TOKEN`; do not add a personal token.
+3. Allow Actions read/write access to PR comments and collaborator permission metadata. The discovery job also needs Actions write access to dispatch reconciliation jobs. Dokploy access must include deployment queue reads, deployment/task inspection and app stop/deploy permissions. Do not grant these credentials to app containers.
+4. Open **Actions → PR previews → Run workflow** on `main`. Enter one PR number and leave **dry_run** enabled. Inspect its current action and state resource addresses before running without dry-run.
+5. Keep automatic previews on trusted GitHub-hosted runners. Do not add a step that checks out PR code, runs PR scripts, downloads PR artifacts, or caches credentials/state. Never upload `.preview/`, saved plans or raw recovery logs as workflow artifacts.
+
+Same-repository PRs from human authors with current write, maintain or admin permission qualify. Forks and bots, including Dependabot, do not. A draft never creates a preview. Returning to draft retains existing data and stops further deployments. Ready-for-review and later pushes resume branch-HEAD builds. Eligible authors can run arbitrary application code against copied production data and preview credentials, including the shared production DB password. This is a trust decision, not production credential isolation.
+
+The workflow handles opened, synchronize, reopened, ready-for-review, converted-to-draft and closed events. Each PR has a concurrency group with `cancel-in-progress: false`; pending jobs may coalesce, but active infrastructure changes continue. Every run resolves current PR status, author permission, branch and head again. It rechecks after planning, before applying, after deployment and before final status reporting. Different PRs can run independently. Native R2 locking still protects CI and manual state writes.
+
+Hourly discovery pages through retained R2 state keys and open PRs. It dispatches one job per PR instead of using a size-limited job matrix. Open eligible PRs can recover interrupted updates. Cleanup-only mode leaves every open PR unchanged, regardless of age. No capacity cap, idle expiry or reset command exists.
+
+Each PR has one bot-owned status comment. It separates requested metadata from observed revisions and reports component, migration, frontend HTTPS and API readiness checks. Backend build revisions remain unknown when the platform does not expose them. A completed migrator task is task evidence only: without release association, migration completion for the requested release remains unknown. Neither allocated domains nor green deployment records produce a ready claim. API and worker deployment never wait for migration success.
+
+Cleanup first waits for owned queued/running builds; it never kills a shared host build process. It backs up the encrypted state under `previews/pr-N/backups/`. State-backed destroy barriers stop backend apps and verify zero replicas plus terminal tasks before deleting them. Another barrier rechecks PR closure before database deletion while OpenTofu holds the state lock. A reopen stops the remaining destroy and lets the next reconciliation restore apps against retained data. GitHub status and cloud mutations do not share a transaction: a change immediately after the last check cannot cancel an already accepted remote operation.
+
+Partial creates that precede the access barrier use verified app identities from existing state. The database barrier protects all backend apps created by this version. Older manual previews lack these barriers: reapply them with trusted code before enabling automatic cleanup. Destruction uses trusted `main` and existing state, even after source-branch deletion. It never drops or rotates the shared DB role.
+
+Dokploy can hide runtime deletion errors. A green OpenTofu destroy therefore reports runtime cleanup as unverified, not fully removed. Inspect Docker services, networks and volumes using the retained encrypted backup before closing cleanup acceptance. If a delete lost its state record but left a remote object, recover/import its verified ownership into the existing state with approval. Never create a second state owner or prune by prefix alone.
+
+For an interrupted hosted run, reconcile again only after remote builds drain. State-write failures set a `cashus-preview:recovery-required` marker in the bot comment. Later runs refuse apply and cleanup until you recover and verify state, then remove that marker. Do not delete the comment as a retry method. GitHub-hosted runners are temporary: their private recovery files do not survive runner removal. Inspect remote objects and recover encrypted state from the backend backup or verified imports before retrying. If the process stops before it can publish the recovery marker, inspect the run and native lock before permitting another writer. Do not assume a missing local recovery file proves that the previous write succeeded.
+
+Run these commands from trusted `main` to inspect or reconcile without dispatching GitHub jobs:
+
+```sh
+/usr/bin/python3 scripts/preview_pr.py discover \
+  --config infra/preview/config.local.json --dry-run
+
+/usr/bin/python3 scripts/preview_pr.py reconcile \
+  --config infra/preview/config.local.json --pr 123 --dry-run
+
+/usr/bin/python3 scripts/preview_pr.py reconcile \
+  --config infra/preview/config.local.json --pr 123 --cleanup-only
+```
+
+Export `GITHUB_TOKEN` with repository metadata/PR access for local use. Omit `--cleanup-only` to reconcile a ready PR. Dry-run reads API/state metadata and prints checked resource addresses; it changes neither infrastructure nor comments. `discover --dispatch` requires Actions write access and the workflow on `main`.
+
 ## Commands
 
 Run from the trusted repo root with the config and credentials above. Use
@@ -234,7 +271,7 @@ an operator uses `tofu force-unlock` with the recorded lock ID and the same back
 Never delete lock objects by hand while a writer may run. GitHub concurrency is not
 a substitute for the S3 conditional-write lock.
 
-## Acceptance record (live checks still open)
+## Original manual acceptance checklist
 
 - [ ] Approve two disposable PR targets and the non-production shared-service use.
   Create, same-revision reapply, update, induced failure/retry, and destroy both.

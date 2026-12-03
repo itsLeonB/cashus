@@ -1,0 +1,32 @@
+name: Preview tooling checks
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "infra/preview/**"
+      - ".github/workflows/preview*.yml"
+      - ".github/actions/setup-preview/**"
+      - "Makefile"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - "infra/preview/**"
+      - ".github/workflows/preview*.yml"
+      - ".github/actions/setup-preview/**"
+      - "Makefile"
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-preview
+      - run: make test-scripts PYTHON=/usr/bin/python3
+      - run: make test-preview

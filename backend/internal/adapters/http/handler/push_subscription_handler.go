@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	httpapi "github.com/itsLeonB/cashback/internal/adapters/http/huma"
 	"github.com/itsLeonB/cashback/internal/domain/dto"
@@ -52,7 +55,11 @@ func (h *PushSubscriptionHandler) subscribeToPush(ctx context.Context, in Subscr
 		UserAgent: in.Body.UserAgent,
 	}
 
-	return h.pushNotificationSvc.Subscribe(ctx, request)
+	err := h.pushNotificationSvc.Subscribe(ctx, request)
+	if errors.Is(err, service.ErrPushDisabled) {
+		return huma.Error503ServiceUnavailable("Push notifications are disabled")
+	}
+	return err
 }
 
 func (h *PushSubscriptionHandler) unsubscribeFromPush(ctx context.Context, in UnsubscribeFromPushInput) error {

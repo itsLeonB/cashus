@@ -22,6 +22,8 @@ import (
 	"gorm.io/datatypes"
 )
 
+var ErrPushDisabled = ungerr.Unknown("Push notifications are disabled")
+
 type pushNotificationService struct {
 	repo             repository.PushSubscriptionRepository
 	notificationRepo repository.NotificationRepository
@@ -29,6 +31,7 @@ type pushNotificationService struct {
 	webPushClient    webpush.Client
 }
 
+// NewPushNotificationService keeps cleanup active with a nil client, which disables subscribe and delivery.
 func NewPushNotificationService(
 	repo repository.PushSubscriptionRepository,
 	notificationRepo repository.NotificationRepository,
@@ -46,6 +49,10 @@ func NewPushNotificationService(
 func (s *pushNotificationService) Subscribe(ctx context.Context, req dto.PushSubscriptionRequest) error {
 	ctx, span := otel.Tracer.Start(ctx, "PushNotificationService.Subscribe")
 	defer span.End()
+
+	if s.webPushClient == nil {
+		return ErrPushDisabled
+	}
 
 	keysJSON, err := json.Marshal(entity.PushSubscriptionKeys{
 		P256dh: req.Keys.P256dh,
@@ -106,6 +113,10 @@ func (s *pushNotificationService) UnsubscribeBySession(ctx context.Context, sess
 func (s *pushNotificationService) Deliver(ctx context.Context, msg message.NotificationCreated) error {
 	ctx, span := otel.Tracer.Start(ctx, "PushNotificationService.Deliver")
 	defer span.End()
+
+	if s.webPushClient == nil {
+		return nil
+	}
 
 	return s.transactor.WithinTransaction(ctx, func(ctx context.Context) error {
 		notif, err := s.getPushableNotification(ctx, msg.ID)

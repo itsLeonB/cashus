@@ -248,5 +248,8 @@ func ProvideImageService(storageRepo storage.StorageRepository) storage.ImageSer
 
 // ProvideWebPushClient creates the web push client. No cleanup required.
 func ProvideWebPushClient() webpush.Client {
+	if !config.Global.Push.Enabled() {
+		return nil
+	}
 	return webpush.NewWebPush(config.Global.Push)
 }

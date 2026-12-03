@@ -3,7 +3,7 @@ name: PR previews
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, closed]
-  # Recover missed events and retry closed-preview cleanup.
+  # Retry closed-preview cleanup without provisioning open PRs.
   schedule:
     - cron: "23 * * * *"
   # Manual inspection/recovery and per-PR dispatch from hourly discovery.
@@ -61,7 +61,7 @@ jobs:
       - name: Dispatch one current-state reconciliation per PR
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-          CLEANUP_ONLY: ${{ inputs.cleanup_only }}
+          CLEANUP_ONLY: ${{ github.event_name == 'schedule' || inputs.cleanup_only }}
         run: |
           args=()
           if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
@@ -69,8 +69,31 @@ jobs:
           /usr/bin/python3 scripts/preview_pr.py discover \
             --config infra/preview/config.local.json --dispatch "${args[@]}"
 
+  validate-pr:
+    name: Preview Environment Provisioning - Validate PR
+    if: >-
+      github.repository == 'itsLeonB/cashus' &&
+      (github.event_name == 'pull_request_target' ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr != ''))
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Validate PR identity before selecting its concurrency group
+        id: pr
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          number=$(/usr/bin/python3 scripts/preview_pr.py validate-pr --pr "$PR_NUMBER")
+          printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
+
   reconcile:
     name: Preview Environment Provisioning - Reconcile
+    needs: validate-pr
     if: >-
       github.repository == 'itsLeonB/cashus' &&
       (github.event_name == 'pull_request_target' ||
@@ -80,7 +103,7 @@ jobs:
       contents: read
       pull-requests: write
     concurrency:
-      group: preview-${{ github.repository_id }}-${{ github.event.pull_request.number || inputs.pr }}
+      group: preview-${{ github.repository_id }}-${{ needs.validate-pr.outputs.number }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -90,7 +113,7 @@ jobs:
       - uses: ./.github/actions/setup-preview
       - name: Reconcile current PR status using trusted config
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          PR_NUMBER: ${{ needs.validate-pr.outputs.number }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           CLEANUP_ONLY: ${{ inputs.cleanup_only }}
         run: |

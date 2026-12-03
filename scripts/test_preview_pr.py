@@ -3,6 +3,9 @@
 import copy
 from datetime import datetime, timezone
 import os
+from pathlib import Path
+import subprocess
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -31,6 +34,21 @@ def services():
     github.recovery_required.return_value = False
     infra.report.return_value = "Component status unknown"
     return github, infra
+
+
+class PRIdentityCLITest(unittest.TestCase):
+    def test_manual_pr_identity_is_canonical_before_job_serialization(self):
+        command = [sys.executable, str(Path(preview_pr.__file__)), "validate-pr", "--pr"]
+        env = {key: value for key, value in os.environ.items() if not key.startswith("TF_LOG")}
+        for value in ("123", "0123", "+123", "123.0", "1e2", " 123", "0", "-1"):
+            with self.subTest(value=value):
+                result = subprocess.run([*command, value], env=env, text=True, capture_output=True, timeout=10)
+                if value == "123":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "123\n")
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("Traceback", result.stderr)
 
 
 class GitHubTest(unittest.TestCase):
@@ -140,14 +158,46 @@ class InventoryTest(unittest.TestCase):
 
     def test_inventory_pages_only_owned_primary_state_keys(self):
         pages = [b'<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>a+b/</NextContinuationToken>'
-                 b'<Contents><Key>previews/pr-123/terraform.tfstate</Key></Contents>'
+                 b'<Contents><Key>previews/pr-123/terraform.tfstate</Key><ETag>"state-1"</ETag></Contents>'
                  b'<Contents><Key>production/terraform.tfstate</Key></Contents></ListBucketResult>',
                  b'<ListBucketResult><IsTruncated>false</IsTruncated>'
-                 b'<Contents><Key>previews/pr-124/terraform.tfstate</Key></Contents>'
+                 b'<Contents><Key>previews/pr-124/terraform.tfstate</Key><ETag>"state-2"</ETag></Contents>'
                  b'<Contents><Key>previews/pr-125/backups/one.tfstate</Key></Contents></ListBucketResult>']
         with patch.object(preview_pr, "r2_request", side_effect=pages) as request:
             self.assertEqual(preview_pr.state_numbers({}), {123, 124})
         self.assertEqual(request.call_args.kwargs["query"]["continuation-token"], "a+b/")
+
+    def test_cleanup_receipt_skips_only_the_completed_state_generation(self):
+        receipt = b'previews/pr-123/cleanup/ecf6c46c238699bcf14efa7d9709218d80c4e37cd71def3d7dc8dff2614b3097'
+        for generation, expected in ((b'"state-1"', set()), (b'"state-2"', {123})):
+            response = (b'<ListBucketResult><IsTruncated>false</IsTruncated><Contents>'
+                        b'<Key>previews/pr-123/terraform.tfstate</Key><ETag>' + generation + b'</ETag></Contents>'
+                        b'<Contents><Key>' + receipt + b'</Key><ETag>"receipt"</ETag></Contents></ListBucketResult>')
+            with self.subTest(generation=generation), patch.object(preview_pr, "r2_request", return_value=response):
+                self.assertEqual(preview_pr.state_numbers({}), expected)
+
+    def test_cleanup_discovery_dispatches_only_currently_closed_prs(self):
+        response = (b'<ListBucketResult><IsTruncated>false</IsTruncated>'
+                    b'<Contents><Key>previews/pr-123/terraform.tfstate</Key><ETag>"state-1"</ETag></Contents>'
+                    b'<Contents><Key>previews/pr-124/terraform.tfstate</Key><ETag>"state-2"</ETag></Contents>'
+                    b'</ListBucketResult>')
+        github = preview_pr.GitHub(REPOSITORY, "fixture-token")
+        dispatched = []
+
+        def api(path, method="GET", body=None):
+            if path == "/pulls/123":
+                return pull(state="closed", head={"repo": None})
+            if path == "/pulls/124":
+                return pull(number=124, user=None)
+            if path == "/actions/workflows/preview.yml/dispatches":
+                dispatched.append(body)
+                return None
+            self.fail(path)
+
+        with patch.object(preview_pr, "r2_request", return_value=response), \
+                patch.object(github, "api", side_effect=api), patch("builtins.print"):
+            preview_pr.discover(github, {}, dispatch=True, cleanup_only=True)
+        self.assertEqual(dispatched, [{"ref": "main", "inputs": {"pr": "123", "dry_run": "false", "cleanup_only": "true"}}])
 
     def test_unknown_pagination_fails_instead_of_silently_missing_states(self):
         with patch.object(preview_pr, "r2_request", return_value=b'<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>'):
@@ -166,6 +216,27 @@ class StopAccessTest(unittest.TestCase):
             preview_pr.stop_access({"app-api": app["appName"]}, 123, "http://proxy", "key", lambda: None)
         self.assertEqual(api.call_args_list[5].args[2], "application.stop")
         self.assertEqual(api.call_args_list[6].args[3], {"containerId": "service"})
+
+    def test_failed_first_build_can_clean_up_a_proven_absent_service(self):
+        app = {"applicationId": "app-api", "appName": "cashus-pr-123-api-random"}
+        responses = [app, [], [{"status": "error"}], [], "v0.31.4",
+                     [{"ID": "abcdef123456", "Name": "cashus-pr-123-nats-existing"}]]
+        with patch.object(preview, "dokploy_call", side_effect=responses) as api:
+            preview_pr.stop_access({"app-api": app["appName"]}, 123, "proxy", "key", lambda: None)
+        self.assertEqual(api.call_args_list[-1].args[2], "swarm.getNodeApps")
+        self.assertFalse(any(call.args[2] == "application.stop" for call in api.call_args_list))
+
+    def test_empty_or_invalid_inventory_never_proves_service_absence(self):
+        name = "cashus-pr-123-api-random"
+        inventories = ([], None, [{"Name": "other"}], [{"ID": None, "Name": "other"}],
+                       [{"ID": "abcdef123456", "Name": None}], [{"ID": "abcdef123456", "Name": name}],
+                       preview_pr.PreviewError("inventory API failure"))
+        for inventory in inventories:
+            with self.subTest(inventory=inventory):
+                responses = [{"applicationId": "app-api", "appName": name}, [], [], [], "v0.31.4", inventory]
+                with patch.object(preview, "dokploy_call", side_effect=responses) as api, self.assertRaises(preview_pr.PreviewError):
+                    preview_pr.stop_access({"app-api": name}, 123, "proxy", "key", lambda: None)
+                self.assertFalse(any(call.args[2] == "application.stop" for call in api.call_args_list))
 
     def test_active_deployments_block_cleanup_without_killing_builds(self):
         app = {"applicationId": "app-api", "appName": "cashus-pr-123-api-random"}
@@ -228,6 +299,44 @@ class InfrastructureTest(unittest.TestCase):
         self.assertEqual(commands, ["init", "plan", "show"])
         guard.assert_called_once_with({})
 
+    def test_database_deletion_without_an_in_apply_guard_is_refused(self):
+        fixture = test_preview_safety.PreviewSafetyCLITest()
+        with fixture.cli() as (root, env, _), patch.dict(os.environ, env), \
+                patch.object(preview, "__file__", str(root / "scripts/preview.py")):
+            infra = preview_pr.Infrastructure(preview.load_config(root / "config.json"), 123, "proxy", "key")
+            with self.assertRaises(preview_pr.PreviewError) as error:
+                infra.run("destroy", guard=lambda prior: None)
+            self.assertNotIn("apply", [entry["command"] for entry in fixture.calls(root)])
+        self.assertIn("guard", str(error.exception).lower())
+
+    def test_partial_database_cleanup_rearms_the_closure_guard_before_retry(self):
+        infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
+        saved = state()
+        commands = []
+
+        def lifecycle(args, config, endpoint, key, guard=None, quiet=False):
+            commands.append(args.command)
+            if args.command == "inspect":
+                return copy.deepcopy(saved)
+            if args.command == "arm-database-guard":
+                guard(copy.deepcopy(saved))
+                saved["values"]["root_module"]["resources"].append({
+                    "address": "terraform_data.database_guard", "type": "terraform_data",
+                    "values": {"id": "fresh-guard", "input": {"pr": 123}}})
+            if args.command == "destroy":
+                saved.clear()
+
+        def r2(config, method="GET", key="", query=None, body=None):
+            if query:
+                return b'<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>previews/pr-123/terraform.tfstate</Key><ETag>"state-1"</ETag></Contents></ListBucketResult>'
+            return b'{"encryption_version":"v0","encrypted_data":"fixture-state"}'
+
+        with patch.object(preview, "lifecycle", side_effect=lifecycle), \
+                patch.object(preview, "dokploy_call", return_value=[]), \
+                patch.object(preview_pr, "r2_request", side_effect=r2):
+            infra.destroy(lambda: None)
+        self.assertEqual(commands, ["inspect", "arm-database-guard", "inspect", "destroy", "inspect"])
+
     def test_migration_failure_does_not_gate_the_apply(self):
         infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
         guard = Mock()
@@ -247,6 +356,57 @@ class InfrastructureTest(unittest.TestCase):
             infra.apply(preview_pr.Current("deploy", "feature/test", "b" * 40), guard)
         self.assertIn("apply", calls)
         guard.assert_called()
+
+    def test_destroy_refuses_a_backup_from_an_older_state_generation(self):
+        infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
+        saved = state()
+        saved["values"]["root_module"]["resources"] = saved["values"]["root_module"]["resources"][:1]
+        saved["values"]["root_module"]["resources"].append({
+            "address": "terraform_data.database_guard", "type": "terraform_data",
+            "values": {"id": "guard-123", "input": {"pr": 123}}})
+        mutations = []
+
+        def lifecycle(args, config, endpoint, key, guard=None, quiet=False):
+            if args.command == "inspect":
+                return copy.deepcopy(saved) if not mutations else {}
+            if args.command == "destroy":
+                guard(copy.deepcopy(saved))
+                mutations.append(True)
+
+        reads = iter([b'{"encryption_version":"v0","encrypted_data":"old"}',
+                      b'{"encryption_version":"v0","encrypted_data":"new"}'])
+
+        def r2(config, method="GET", key="", query=None, body=None):
+            return next(reads) if method == "GET" else b""
+
+        with patch.object(preview, "lifecycle", side_effect=lifecycle), \
+                patch.object(preview_pr, "r2_request", side_effect=r2):
+            with self.assertRaises(preview_pr.PreviewError) as error:
+                infra.destroy(lambda: None)
+        self.assertIn("backup", str(error.exception).lower())
+        self.assertEqual(mutations, [])
+
+    def test_nats_failure_does_not_redeploy_unrelated_workloads(self):
+        infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
+        saved = state()
+        saved["values"]["root_module"]["resources"].append({
+            "address": "dokploy_application.nats", "type": "dokploy_application",
+            "values": {"id": "app-nats", "environment_id": "env-123", "name": "nats", "app_name": "cashus-pr-123-nats-id"}})
+
+        def api(endpoint, key, route, query=None, payload=None):
+            if route == "application.one":
+                return {"applicationId": query["applicationId"], "applicationStatus": "error"}
+            if route in ("deployment.queueList", "deployment.all"):
+                return []
+            self.fail(route)
+
+        with patch.object(infra, "inspect", return_value=saved), \
+                patch.object(preview, "dokploy_call", side_effect=api), \
+                patch.object(preview, "lifecycle") as mutation:
+            with self.assertRaises(preview_pr.PreviewError) as error:
+                infra.apply(preview_pr.Current("deploy", "feature/test", "a" * 40), lambda: None)
+        self.assertIn("NATS", str(error.exception))
+        mutation.assert_not_called()
 
     def test_unknown_migration_still_runs_app_readiness_checks(self):
         infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
@@ -274,6 +434,60 @@ class InfrastructureTest(unittest.TestCase):
         self.assertIn("Release incomplete", report)
         self.assertEqual([call.args[0] for call in request.call_args_list],
                          ["https://pr-123.preview.example.test", "https://api-pr-123.preview.example.test/readyz"])
+
+    def test_malformed_vercel_metadata_does_not_skip_readiness_checks(self):
+        settings = config()
+        settings["settings"].update(vercel_project_id="vercel-project", vercel_team_id="vercel-team")
+        saved = state()
+        saved["values"]["root_module"]["resources"].append({
+            "address": "vercel_deployment.preview", "type": "vercel_deployment",
+            "values": {"id": "deployment-123", "project_id": "vercel-project", "meta": {"cashus_preview_pr": "123"}}})
+        infra = preview_pr.Infrastructure(settings, 123, "proxy", "key")
+
+        def api(endpoint, key, route, query=None, payload=None):
+            if route == "application.one":
+                return {"applicationId": query["applicationId"], "applicationStatus": "done", "appName": "fixture"}
+            if route == "docker.getServiceContainersByAppName":
+                return []
+            self.fail(route)
+
+        for metadata in ([], None, {"meta": []}, {"meta": None}):
+            with self.subTest(metadata=metadata), patch.object(infra, "inspect", return_value=saved), \
+                    patch.object(preview, "dokploy_call", side_effect=api), \
+                    patch.dict(os.environ, {"VERCEL_API_TOKEN": "fixture-token"}), \
+                    patch.object(preview, "json_api", return_value=metadata), \
+                    patch.object(preview, "http_request", return_value=b"ok") as request:
+                report = infra.report()
+                self.assertIn("Frontend build: unknown; observed revision unknown", report)
+                self.assertIn("Frontend HTTPS: passed", report)
+                self.assertIn("API readiness: passed", report)
+                self.assertEqual(request.call_count, 2)
+
+    def test_empty_cleanup_receipt_tracks_the_verified_state_generation(self):
+        for second_generation in ("state-1", "state-2"):
+            infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
+            generations = iter(["state-1", second_generation])
+            receipts = []
+
+            def r2(config, method="GET", key="", query=None, body=None):
+                if method == "PUT":
+                    receipts.append(key)
+                    return b""
+                generation = next(generations)
+                return (f'<ListBucketResult><IsTruncated>false</IsTruncated><Contents>'
+                        f'<Key>previews/pr-123/terraform.tfstate</Key><ETag>"{generation}"</ETag>'
+                        f'</Contents></ListBucketResult>').encode()
+
+            with self.subTest(generation=second_generation), patch.object(preview, "lifecycle", return_value={}) as lifecycle, \
+                    patch.object(preview_pr, "r2_request", side_effect=r2):
+                if second_generation == "state-1":
+                    infra.destroy(lambda: None)
+                    self.assertEqual(receipts, ["previews/pr-123/cleanup/ecf6c46c238699bcf14efa7d9709218d80c4e37cd71def3d7dc8dff2614b3097"])
+                else:
+                    with self.assertRaises(preview_pr.PreviewError):
+                        infra.destroy(lambda: None)
+                    self.assertEqual(receipts, [])
+                self.assertFalse(any(call.args[0].command == "destroy" for call in lifecycle.call_args_list))
 
     def test_reopened_pr_stops_before_database_apply(self):
         infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")

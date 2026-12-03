@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+from shutil import copyfile
 import socket
 import ssl
 import subprocess
@@ -500,7 +501,8 @@ def check_plan(plan, destroying=False):
 
 
 def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
-    destroying = args.command in ("destroy", "inspect")
+    arming_guard = args.command == "arm-database-guard"
+    destroying = args.command in ("destroy", "inspect", "arm-database-guard")
     if args.redeploy and args.command not in ("plan", "apply"):
         raise PreviewError("Use --redeploy only with plan or apply.")
     settings = config["settings"]
@@ -522,7 +524,7 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
         return
     if not args.pr or args.pr < 1:
         raise PreviewError("Supply a positive --pr number.")
-    if args.command in ("apply", "destroy") and args.confirm_pr != args.pr:
+    if args.command in ("apply", "destroy", "arm-database-guard") and args.confirm_pr != args.pr:
         raise PreviewError("Mutation requires --confirm-pr matching --pr.")
     if not destroying and (not args.branch or not re.fullmatch(r"[0-9a-f]{40}", args.requested_sha or "")):
         raise PreviewError("Supply --branch and the full --requested-sha. Builds use branch HEAD, not a SHA pin.")
@@ -569,22 +571,58 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
         plan = directory / "preview.tfplan"
         backend_path.write_text(json.dumps(backend))
         variables.write_text(json.dumps(inputs))
+        if arming_guard:
+            # Persist dependencies too: destroy uses saved state, not newly added config edges.
+            branch = args.guard_resources["neon_branch.preview"]["values"]
+            endpoint = args.guard_resources.get("neon_endpoint.preview", {}).get("values")
+            recovery_values = {"pr": args.pr, "branch": {name: branch.get(name) for name in ("project_id", "name", "parent_id")}}
+            resources = {
+                "neon_branch": {"preview": {name: "${var.recovery.branch." + name + "}" for name in recovery_values["branch"]}},
+                "terraform_data": {"database_guard": {"input": {"pr": "${var.recovery.pr}"},
+                    "depends_on": ["neon_endpoint.preview" if endpoint else "neon_branch.preview"]}}}
+            if endpoint:
+                recovery_values["endpoint"] = {"project_id": endpoint["project_id"], "type": endpoint.get("type", "read_write"),
+                                               "autoscaling_limit_min_cu": endpoint.get("autoscaling_limit_min_cu", 0.25)}
+                resources["neon_endpoint"] = {"preview": {name: "${var.recovery.endpoint." + name + "}"
+                    for name in recovery_values["endpoint"]}}
+                resources["neon_endpoint"]["preview"]["branch_id"] = "${neon_branch.preview.id}"
+            recovery_module = directory / "guard-recovery"
+            recovery_module.mkdir(mode=0o700)
+            for name in ("versions.tf", ".terraform.lock.hcl"):
+                copyfile(module / name, recovery_module / name)
+            (recovery_module / "guard.tf.json").write_text(json.dumps({
+                "variable": {"recovery": {"type": "any"}}, "resource": resources}))
+            variables.write_text(json.dumps({"recovery": recovery_values}))
+            module = recovery_module
         run_tofu(binary, module, ["init", "-json", "-reconfigure", "-input=false", "-lockfile=readonly", "-backend-config=" + str(backend_path)], env)
         if args.command == "inspect":
             return json.loads(run_tofu(binary, module, ["show", "-json"], env))
-        command = ["plan", "-json", "-input=false", "-lock-timeout=60s", "-out=" + str(plan), "-var-file=" + str(variables)]
-        if destroying:
-            command.append("-destroy")
+        command = ["plan", "-json", "-input=false", "-lock-timeout=60s", "-out=" + str(plan)]
+        if arming_guard:
+            command.extend(["-target=terraform_data.database_guard", "-var-file=" + str(variables)])
+        else:
+            command.append("-var-file=" + str(variables))
+            if destroying:
+                command.append("-destroy")
         run_tofu(binary, module, command, env)
         planned = json.loads(run_tofu(binary, module, ["show", "-json", str(plan)], env))
         actions = check_plan(planned, destroying)
+        if arming_guard and any(change != {"resource": "terraform_data.database_guard", "actions": ["create"]} for change in actions):
+            raise PreviewError("Guard recovery may only create the missing closure marker; refusing other changes.")
         if not quiet:
             print(json.dumps({"pr": args.pr, "changes": actions}))
         if args.command == "plan":
             return
         if guard:
             guard(planned.get("prior_state", {}))
+            if destroying:
+                changes = {resource["address"]: resource["change"]["actions"] for resource in planned.get("resource_changes", [])}
+                if (any("delete" in changes.get(address, []) for address in ("neon_branch.preview", "neon_endpoint.preview"))
+                        and changes.get("terraform_data.database_guard") != ["delete"]):
+                    raise PreviewError("Database deletion requires a fresh in-apply closure guard; re-arm it before cleanup.")
         run_tofu(binary, module, ["apply", "-json", "-input=false", "-lock-timeout=60s", str(plan)], env, recovery_dir=workspace)
+        if arming_guard:
+            return
         if destroying:
             if not quiet:
                 print("OpenTofu destroy finished. Keep encrypted remote state until live resource cleanup is verified.")

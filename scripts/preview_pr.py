@@ -47,7 +47,7 @@ class GitHub:
                                     self.headers, method, json.dumps(body).encode() if body is not None else None)
         return json.loads(data) if data else None
 
-    def current(self, number):
+    def current(self, number, cleanup_only=False):
         pr = self.api(f"/pulls/{number}")
         if (pr.get("number") != number or pr["base"]["repo"]["full_name"] != self.repository):
             raise preview.PreviewError("PR repository identity could not be verified.")
@@ -55,6 +55,8 @@ class GitHub:
             return Current("destroy")
         if pr["state"] != "open":
             raise preview.PreviewError("PR status is unknown.")
+        if cleanup_only:
+            return Current("retain")
         head, user = pr["head"], pr["user"]
         if (not isinstance(head.get("repo"), dict)
                 or head["repo"].get("id") != pr["base"]["repo"]["id"]
@@ -219,6 +221,23 @@ def deployments_active(app_id, endpoint, key):
     return any(deployment.get("status") not in ("done", "error", "cancelled") for deployment in deployments)
 
 
+def service_absent(app_name, endpoint, key):
+    if preview.dokploy_call(endpoint, key, "settings.getDokployVersion") != "v0.31.4":
+        raise PreviewError("Service inventory semantics differ from the reviewed Dokploy pin.")
+    inventory = preview.dokploy_call(endpoint, key, "swarm.getNodeApps")
+    # v0.31.4 catches errors as []; a nonempty, fully parsed service list proves success.
+    if not isinstance(inventory, list) or not inventory:
+        raise PreviewError("Service inventory is empty or unknown; absence is unverified.")
+    names = set()
+    for service in inventory:
+        if (not isinstance(service, dict) or not isinstance(service.get("ID"), str)
+                or not isinstance(service.get("Name"), str) or not re.fullmatch(r"[A-Za-z0-9]{12,64}", service["ID"])
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+", service["Name"]) or service["Name"] in names):
+            raise PreviewError("Service inventory is malformed; absence is unverified.")
+        names.add(service["Name"])
+    return app_name not in names
+
+
 def stop_access(apps, number, endpoint, key, guard):
     for app_id, app_name in apps.items():
         if (not re.fullmatch(r"[A-Za-z0-9_-]+", app_id)
@@ -244,6 +263,9 @@ def stop_access(apps, number, endpoint, key, guard):
             if task.get("ID") != entry["containerId"] or not re.fullmatch(r"[A-Za-z0-9_-]+", task.get("ServiceID", "")):
                 raise PreviewError("Stop target task identity is unverified.")
             service_ids.add(task["ServiceID"])
+        if not service_ids and service_absent(app_name, endpoint, key):
+            guard()
+            continue
         if len(service_ids) != 1:
             raise PreviewError("Stop target has no unambiguous service ID; retain state and inspect.")
         service_id = service_ids.pop()
@@ -289,9 +311,9 @@ def r2_request(config, method="GET", key="", query=None, body=None):
     return preview.http_request("https://" + host + path + ("?" + query if query else ""), headers, method, body)
 
 
-def state_numbers(config):
-    numbers, seen = set(), set()
-    query = {"list-type": "2", "prefix": "previews/"}
+def state_objects(config, prefix="previews/"):
+    objects, seen = {}, set()
+    query = {"list-type": "2", "prefix": prefix}
     while True:
         try:
             root = ET.fromstring(r2_request(config, query=query))
@@ -300,12 +322,13 @@ def state_numbers(config):
         # R2 may include the standard S3 XML namespace.
         for element in root.iter():
             element.tag = element.tag.rsplit("}", 1)[-1]
-        for key in root.findall("Contents/Key"):
-            match = re.fullmatch(r"previews/pr-([1-9][0-9]*)/terraform\.tfstate", key.text or "")
-            if match:
-                numbers.add(int(match[1]))
+        for entry in root.findall("Contents"):
+            key = entry.findtext("Key")
+            if not key:
+                raise PreviewError("State inventory contains a missing object key.")
+            objects[key] = entry.findtext("ETag")
         if root.findtext("IsTruncated") == "false":
-            return numbers
+            return objects
         token = root.findtext("NextContinuationToken")
         if root.findtext("IsTruncated") != "true" or not token or token in seen:
             raise PreviewError("State inventory pagination is incomplete; refusing cleanup discovery.")
@@ -313,14 +336,32 @@ def state_numbers(config):
         query["continuation-token"] = token
 
 
+def cleanup_receipt_key(number, generation):
+    return f"previews/pr-{number}/cleanup/" + hashlib.sha256(generation.encode()).hexdigest()
+
+
+def state_numbers(config):
+    objects = state_objects(config)
+    numbers = set()
+    for key, generation in objects.items():
+        match = re.fullmatch(r"previews/pr-([1-9][0-9]*)/terraform\.tfstate", key)
+        if match:
+            if not generation:
+                raise PreviewError("State inventory lacks its generation; refusing cleanup discovery.")
+            number = int(match[1])
+            if cleanup_receipt_key(number, generation) not in objects:
+                numbers.add(number)
+    return numbers
+
+
 class Infrastructure:
     def __init__(self, config, number, endpoint, key):
         self.config, self.number, self.endpoint, self.key = config, number, endpoint, key
 
-    def run(self, command, current=None, guard=None, redeploy=False):
+    def run(self, command, current=None, guard=None, redeploy=False, guard_resources=None):
         args = SimpleNamespace(command=command, pr=self.number, confirm_pr=self.number, redeploy=redeploy,
-                               branch=current.branch if current else None,
-                               requested_sha=current.sha if current else None)
+                               branch=current.branch if current else None, requested_sha=current.sha if current else None,
+                               guard_resources=guard_resources)
         recovery = Path(preview.__file__).resolve().parent.parent / ".preview" / f"pr-{self.number}"
         if command != "inspect" and any(recovery.glob("recovery-*.log")):
             raise preview.StateRecoveryError("Private recovery output exists; recover state before retrying mutations.")
@@ -347,6 +388,7 @@ class Infrastructure:
         self.wait_for_builds(owned_resources(self.inspect(), self.config, self.number), guard)
 
     def backend_failed(self, resources):
+        retry = False
         for resource in resources.values():
             if resource["type"] == "dokploy_application":
                 try:
@@ -355,15 +397,18 @@ class Infrastructure:
                     continue
                 if app.get("applicationId") != resource["values"]["id"]:
                     raise PreviewError("Retry target does not match owned application state.")
+                if resource["address"] == "dokploy_application.nats":
+                    if app.get("applicationStatus") in ("error", "idle"):
+                        raise PreviewError("NATS requires operator recovery; workload retries cannot restart it.")
+                    continue
                 if app.get("applicationStatus") in ("error", "idle"):
-                    return True
-                if resource["address"] != "dokploy_application.nats":
-                    try:
-                        if runtime_state(app, self.endpoint, self.key) == "failed":
-                            return True
-                    except (PreviewError, preview.ProbeError, KeyError, TypeError, ValueError):
-                        pass
-        return False
+                    retry = True
+                    continue
+                try:
+                    retry |= runtime_state(app, self.endpoint, self.key) == "failed"
+                except (PreviewError, preview.ProbeError, KeyError, TypeError, ValueError):
+                    pass
+        return retry
 
     def wait_for_builds(self, resources, guard):
         deadline = time.monotonic() + 600
@@ -383,8 +428,20 @@ class Infrastructure:
     def destroy(self, guard):
         state = self.inspect()
         resources = owned_resources(state, self.config, self.number)
+        if not resources:
+            self.record_cleanup(guard)
+            return
         self.wait_for_builds(resources, guard)
         guard()
+        if (any(address in resources for address in ("neon_branch.preview", "neon_endpoint.preview"))
+                and "terraform_data.database_guard" not in resources):
+            def before_arm(prior):
+                owned_resources(prior, self.config, self.number)
+                guard()
+
+            self.run("arm-database-guard", guard=before_arm, guard_resources=resources)
+            resources = owned_resources(self.inspect(), self.config, self.number)
+        encrypted = None
         if resources:
             encrypted = r2_request(self.config, key=f"previews/pr-{self.number}/terraform.tfstate")
             envelope = json.loads(encrypted)
@@ -395,6 +452,9 @@ class Infrastructure:
         def before_destroy(prior):
             owned = owned_resources(prior, self.config, self.number)
             guard()
+            # Saved-plan serial checks cover changes after this encrypted-byte comparison.
+            if owned and (encrypted is None or r2_request(self.config, key=f"previews/pr-{self.number}/terraform.tfstate") != encrypted):
+                raise PreviewError("State changed since its encrypted backup; replan before cleanup.")
             # Partial creates may fail before saving their final access barrier.
             if "terraform_data.access_guard" not in owned:
                 apps = {r["values"]["id"]: r["values"]["app_name"] for r in owned.values()
@@ -403,8 +463,25 @@ class Infrastructure:
             guard()
 
         self.run("destroy", guard=before_destroy)
+        self.record_cleanup(guard)
+
+    def record_cleanup(self, guard):
+        key = f"previews/pr-{self.number}/terraform.tfstate"
+
+        def generation():
+            objects = state_objects(self.config, prefix=key)
+            if key in objects and not objects[key]:
+                raise PreviewError("State generation is unknown; cleanup receipt withheld.")
+            return objects.get(key)
+
+        before = generation()
         if owned_resources(self.inspect(), self.config, self.number):
             raise PreviewError("Cleanup left resources in state; retry the retained state.")
+        guard()
+        if generation() != before:
+            raise PreviewError("State changed during cleanup verification; receipt withheld.")
+        if before:
+            r2_request(self.config, "PUT", key=cleanup_receipt_key(self.number, before), body=b"")
 
     def report(self):
         state = self.inspect()
@@ -417,8 +494,9 @@ class Infrastructure:
         requested = state.get("values", {}).get("outputs", {}).get("preview", {}).get("value", {}).get("requested_sha", "")
         if re.fullmatch(r"[0-9a-f]{40}", requested):
             lines.append(f"Last state-requested head: `{requested}`; not a verified deployed revision.")
-        for role in ("api", "worker", "migrator"):
-            resource = resources.get(f'dokploy_application.workload["{role}"]')
+        for role in ("nats", "api", "worker", "migrator"):
+            address = "dokploy_application.nats" if role == "nats" else f'dokploy_application.workload["{role}"]'
+            resource = resources.get(address)
             status, runtime = "unknown", "unknown"
             if resource:
                 try:
@@ -448,6 +526,8 @@ class Infrastructure:
             try:
                 metadata = preview.json_api(f"https://api.vercel.com/v13/deployments/{identifier}?{query}",
                                             {"Authorization": "Bearer " + preview.secret_env("VERCEL_API_TOKEN")})
+                if not isinstance(metadata, dict) or not isinstance(metadata.get("meta", {}), dict):
+                    raise PreviewError("Frontend metadata is malformed; revision remains unknown.")
                 observed = metadata.get("meta", {}).get("githubCommitSha", "")
                 revision = observed if re.fullmatch(r"[0-9a-f]{40}", observed) else "unknown"
                 observed = metadata.get("readyState")
@@ -551,6 +631,8 @@ def discover(github, config, dispatch=False, dry_run=False, cleanup_only=False):
             if len(pulls) < 100:
                 break
             page += 1
+    if cleanup_only:
+        numbers = {number for number in numbers if github.current(number, cleanup_only=True).action == "destroy"}
     for number in sorted(numbers):
         if dispatch and not dry_run:
             github.api("/actions/workflows/preview.yml/dispatches", "POST", {
@@ -558,11 +640,17 @@ def discover(github, config, dispatch=False, dry_run=False, cleanup_only=False):
     print(json.dumps({"prs": sorted(numbers), "dry_run": dry_run}))
 
 
+def canonical_pr(value):
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        raise argparse.ArgumentTypeError("Use a positive PR number without signs, spaces or leading zeroes.")
+    return int(value)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("reconcile", "discover", "internal-stop", "internal-closed-check"))
+    parser.add_argument("command", choices=("reconcile", "discover", "validate-pr", "internal-stop", "internal-closed-check"))
     parser.add_argument("--config")
-    parser.add_argument("--pr", type=int)
+    parser.add_argument("--pr", type=canonical_pr)
     parser.add_argument("--cleanup-only", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--dispatch", action="store_true")
@@ -572,6 +660,11 @@ def main():
             raise PreviewError("Use Python 3.12 or newer.")
         if any(name.startswith("TF_LOG") and value for name, value in os.environ.items()):
             raise PreviewError("Unset TF_LOG variables; provider diagnostics can expose secrets.")
+        if args.command == "validate-pr":
+            if args.pr is None:
+                raise PreviewError("Supply a positive --pr number.")
+            print(args.pr)
+            return 0
         if args.command.startswith("internal-"):
             number = int(preview.secret_env("PREVIEW_PR_NUMBER"))
             if number < 1:

@@ -29,6 +29,11 @@
 - PR inspection commands: also export `GITHUB_TOKEN` with repository metadata/PR access
 - Never copy management credentials into PR code, containers, state, plans, logs or commits
 
+## Use Google sign-in
+
+- Register each new preview’s exact callback, for example `https://pr-123.cashus.online/auth/google/callback`; no wildcards
+- Preview creation does not register Google callbacks; existing registered URLs need no change
+
 ## Inspect without changes
 
 - Run from the trusted repository root

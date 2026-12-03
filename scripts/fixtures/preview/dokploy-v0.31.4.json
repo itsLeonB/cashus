@@ -1,0 +1,54 @@
+{
+  "kind": "source-derived",
+  "versions": {
+    "dokploy": "v0.31.4",
+    "dokploy_provider": "1.12.0",
+    "docker_schema_reference": "v28.0.0"
+  },
+  "scope": "Minimal field projections with invented fixture-* identifiers, not recorded responses. The Docker reference version is not a claim about the host engine version. Tests build synthetic retry and failure scenarios from these projections.",
+  "sources": {
+    "docker_service": "https://github.com/Dokploy/dokploy/blob/v0.31.4/packages/server/src/services/docker.ts",
+    "docker_router": "https://github.com/Dokploy/dokploy/blob/v0.31.4/apps/dokploy/server/api/routers/docker.ts",
+    "application_router": "https://github.com/Dokploy/dokploy/blob/v0.31.4/apps/dokploy/server/api/routers/application.ts",
+    "application_schema": "https://github.com/Dokploy/dokploy/blob/v0.31.4/packages/server/src/db/schema/application.ts",
+    "deployment_router": "https://github.com/Dokploy/dokploy/blob/v0.31.4/apps/dokploy/server/api/routers/deployment.ts",
+    "deployment_schema": "https://github.com/Dokploy/dokploy/blob/v0.31.4/packages/server/src/db/schema/deployment.ts",
+    "docker_task": "https://github.com/moby/moby/blob/v28.0.0/api/types/swarm/task.go",
+    "docker_swarm_service": "https://github.com/moby/moby/blob/v28.0.0/api/types/swarm/service.go",
+    "docker_annotations": "https://github.com/moby/moby/blob/v28.0.0/api/types/swarm/common.go",
+    "docker_container": "https://github.com/moby/moby/blob/v28.0.0/api/types/container/container.go",
+    "docker_health": "https://github.com/moby/moby/blob/v28.0.0/api/types/container/health.go"
+  },
+  "derivation": [
+    "docker_service.getServiceContainersByAppName maps docker service ps .ID to containerId. This value identifies a task, not its container. Only that consumed field remains here.",
+    "docker_router.getConfig returns docker_service.getConfig: JSON.parse(stdout) from docker inspect --format='{{json .}}'. Caught failures and stderr return undefined. Empty-body/null/object/list/string retry cases in tests are synthetic transport variants, not captured wire encodings of undefined.",
+    "docker_task.Task and docker_swarm_service.Service expose ID; ServiceSpec embeds docker_annotations.Annotations.Name. docker_container.ContainerJSONBase.ID uses json:\"Id\". TaskStatus.State and ContainerStatus.ContainerID lead to container State.Running and docker_health.Health.Status.",
+    "application_schema.apiDeployApplication accepts applicationId and optional title. application_router.deploy copies title to titleLog, queues the job and returns no deployment ID; its cloud branch returns true. The test uses the non-cloud empty-result path, encoded as synthetic JSON null.",
+    "deployment_router.all takes applicationId and returns deployment records. deployment_schema.deployments defines deploymentId, applicationId, title and status; deploymentStatus includes running, done and error. Only these consumed fields remain here."
+  ],
+  "parent_observations": [
+    "The parent reported task/service ID versus container Id, empty inspect results during replacement, and a stale done deployment before the submitted operation completed. These observations inform the tests; no raw capture was supplied."
+  ],
+  "data": {
+    "application": {
+      "applicationId": "fixture-nats-app",
+      "appName": "fixture-owned-nats",
+      "applicationStatus": "done"
+    },
+    "deploy_result": null,
+    "service_tasks": [{"containerId": "fixture-task"}],
+    "task": {
+      "ID": "fixture-task",
+      "ServiceID": "fixture-service",
+      "Status": {"State": "running", "ContainerStatus": {"ContainerID": "fixture-container"}}
+    },
+    "service": {"ID": "fixture-service", "Spec": {"Name": "fixture-owned-nats"}},
+    "container": {"Id": "fixture-container", "State": {"Running": true, "Health": {"Status": "healthy"}}},
+    "deployment": {
+      "applicationId": "fixture-nats-app",
+      "deploymentId": "fixture-deployment",
+      "title": "fixture-operation",
+      "status": "done"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "kind": "synthetic-scenario",
+  "versions": {"vercel_provider": "5.9.1"},
+  "scope": "Minimal source-shaped responses, not a live recording. The local TLS test models trust failure followed by a valid handshake; it does not replay Vercel certificate issuance. HTTP 400 is a synthetic error status, not a reported capture.",
+  "sources": {
+    "project_domain": "https://github.com/vercel/terraform-provider-vercel/blob/v5.9.1/client/project_domain.go",
+    "domain_waiter": "https://github.com/vercel/terraform-provider-vercel/blob/v5.9.1/vercel/resource_project_domain.go",
+    "alias": "https://github.com/vercel/terraform-provider-vercel/blob/v5.9.1/client/alias.go",
+    "error_response": "https://github.com/vercel/terraform-provider-vercel/blob/v5.9.1/client/request.go"
+  },
+  "derivation": [
+    "ProjectDomainResponse.Verified uses json:\"verified\". GetProjectDomain uses GET /v9/projects/{projectId}/domains/{domain}. waitForProjectDomainReady returns when out.Verified is true; it performs no TLS handshake.",
+    "UpsertAlias uses POST /v2/deployments/{deploymentId}/aliases with an alias field. Client._doRequest parses non-success bodies as error.code and error.message. Only error.code remains here."
+  ],
+  "parent_observations": [
+    "The parent reported that ownership verification finished before TLS readiness: alias creation returned cert_missing until a valid TLS/SNI handshake succeeded. The cert_missing code comes from that observation, not from the pinned provider source. No raw capture was supplied."
+  ],
+  "data": {
+    "domain": {"verified": true},
+    "alias_failure": {"status": 400, "body": {"error": {"code": "cert_missing"}}}
+  }
+}

@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 
 import preview
+from test_preview_contracts import load_contract
 
 SCRIPT = Path(__file__).with_name("preview.py")
 
@@ -299,7 +300,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
                 if status == 302:
                     self.send_header("Location", "https://must-not-follow.example.test/")
                 self.end_headers()
-                self.wfile.write(json.dumps(payload).encode())
+                self.wfile.write(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
@@ -334,6 +335,23 @@ class HTTPSBoundaryTest(unittest.TestCase):
                 with self.subTest(url=invalid), self.assertRaises(preview.PreviewError):
                     preview.frontend_tls_ready(invalid)
         self.assertEqual(requests, [])
+
+    def test_verified_vercel_domain_and_alias_failure_do_not_prove_tls_readiness(self):
+        data = load_contract("vercel-v5.9.1")["data"]
+        domain = "/v9/projects/fixture-project/domains/fixture.example.test"
+        alias = "/v2/deployments/fixture-deployment/aliases"
+        failure = data["alias_failure"]
+        replies = {domain: (200, data["domain"]), alias: (failure["status"], failure["body"])}
+        with self.upstream(replies) as (origin, requests):
+            self.assertTrue(preview.json_api(origin + domain, {})["verified"])
+            with self.assertRaisesRegex(preview.PreviewError, "HTTP 400"):
+                preview.json_api(origin + alias, {}, {"alias": "fixture.example.test"})
+            # Synthetic trust failure models TLS not ready; it is not Vercel issuance replay.
+            with patch.dict(os.environ, {"SSL_CERT_FILE": "/dev/null", "SSL_CERT_DIR": self.directory.name}):
+                self.assertFalse(preview.frontend_tls_ready(origin))
+            self.assertTrue(preview.frontend_tls_ready(origin))
+        self.assertEqual([path for path, _ in requests], [domain, alias])
+        self.assertEqual(failure["body"]["error"]["code"], "cert_missing")
 
     def test_proxy_adds_access_headers_but_not_the_loopback_key(self):
         with self.upstream({"/api/project.all": (200, [])}) as (origin, requests):
@@ -400,82 +418,121 @@ class HTTPSBoundaryTest(unittest.TestCase):
         self.assertFalse(any(path == "/api/application.deploy" for path, _ in requests))
 
     def nats_replies(self):
-        app = {"applicationId": "nats-app", "appName": "owned-nats", "applicationStatus": "done"}
-        return app, {
-            "/api/application.deploy": (200, None),
+        data = load_contract("dokploy-v0.31.4")["data"]
+        app = data["application"]
+        replies = {
+            "/api/application.deploy": (200, data["deploy_result"]),
             "/api/application.one": (200, app),
-            "/api/docker.getServiceContainersByAppName": (200, [{"containerId": "task"}]),
-            "/api/docker.getConfig?containerId=task": (200, {"ID": "task", "ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
-            "/api/docker.getConfig?containerId=service": (200, {"ID": "service", "Spec": {"Name": "owned-nats"}}),
-            "/api/docker.getConfig?containerId=container": (200, {"Id": "container", "State": {"Running": True, "Health": {"Status": "healthy"}}}),
+            "/api/docker.getServiceContainersByAppName": (200, data["service_tasks"]),
         }
+        for target, identity in (("task", "ID"), ("service", "ID"), ("container", "Id")):
+            body = data[target]
+            replies["/api/docker.getConfig?containerId=" + body[identity]] = (200, body)
+        return app, replies
 
     def test_nats_start_checks_the_submitted_deployment_not_a_previous_healthy_task(self):
-        _, replies = self.nats_replies()
+        app, replies = self.nats_replies()
+        deployment = load_contract("dokploy-v0.31.4")["data"]["deployment"]
+        previous = dict(deployment, deploymentId="fixture-previous-deployment", title="fixture-previous-operation")
         polls = []
 
         def deployments():
             title = next(headers["Test-Deployment-Title"] for path, headers in requests if path == "/api/application.deploy")
             polls.append(title)
+            # Synthetic history: stale done, current running, current done; old task stays healthy.
             if len(polls) == 1:
-                return [{"deploymentId": "old", "applicationId": "nats-app", "title": "previous", "status": "done"}]
-            return [{"deploymentId": "new", "applicationId": "nats-app", "title": title, "status": "done"}]
+                return [previous]
+            return [previous, dict(deployment, title=title, status="running" if len(polls) == 2 else "done")]
 
         replies["/api/deployment.all"] = (200, deployments)
         with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
-            env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID="nats-app")
-            result = subprocess.run([sys.executable, str(SCRIPT), "internal-nats-start"], env=env, text=True, capture_output=True, timeout=15)
+            env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID=app["applicationId"])
+            result = subprocess.run([sys.executable, str(SCRIPT), "internal-nats-start"], env=env, text=True, capture_output=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(polls), 2)
-        self.assertTrue(polls[0])
+        self.assertEqual(len(polls), 3)
+        self.assertRegex(polls[0], r"^cashus-preview-nats-[0-9a-f]{32}$")
+        self.assertEqual(len(set(polls)), 1)
+        submitted = [headers["Test-Application-Id"] for path, headers in requests if path == "/api/application.deploy"]
+        self.assertEqual(submitted, [app["applicationId"]])
         paths = [path.split("?", 1)[0] for path, _ in requests]
         self.assertGreater(paths.index("/api/docker.getServiceContainersByAppName"),
-                           [i for i, path in enumerate(paths) if path == "/api/deployment.all"][1])
+                           [i for i, path in enumerate(paths) if path == "/api/deployment.all"][2])
 
     def test_new_nats_deployment_error_is_fatal_even_with_an_old_healthy_task(self):
-        _, replies = self.nats_replies()
+        app, replies = self.nats_replies()
+        deployment = load_contract("dokploy-v0.31.4")["data"]["deployment"]
 
         def deployments():
             title = next(headers["Test-Deployment-Title"] for path, headers in requests if path == "/api/application.deploy")
-            return [{"deploymentId": "new", "applicationId": "nats-app", "title": title, "status": "error"}]
+            return [dict(deployment, title=title, status="error")]
 
         replies["/api/deployment.all"] = (200, deployments)
         with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
-            env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID="nats-app")
+            env = dict(os.environ, DOKPLOY_ENDPOINT=endpoint, DOKPLOY_API_KEY=key, PREVIEW_APPLICATION_ID=app["applicationId"])
             result = subprocess.run([sys.executable, str(SCRIPT), "internal-nats-start"], env=env, text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 1)
             self.assertIn("NATS deployment failed", result.stderr)
         self.assertFalse(any(path.startswith("/api/docker.") for path, _ in requests))
 
     def test_nats_refreshes_after_empty_or_not_found_task_or_container_results(self):
+        # Synthetic transport variants; undefined has no JSON representation.
         responses = [(404, {"code": "NOT_FOUND", "message": "private-inspect-detail"}),
-                     (200, None), (200, {}), (200, []), (200, "")]
+                     (200, b""), (200, None), (200, {}), (200, []), (200, "")]
         for missing in ("task", "container"):
             for response in responses:
                 with self.subTest(missing=missing, response=response):
                     app, replies = self.nats_replies()
-                    path = "/api/docker.getConfig?containerId=" + missing
-                    healthy = replies[path]
+                    path = "/api/docker.getConfig?containerId=fixture-" + missing
                     replies[path] = response
+                    replacement = load_contract("dokploy-v0.31.4")["data"]
+                    task, container = replacement["task"], replacement["container"]
+                    task["ID"] = "fixture-replacement-task"
+                    container["Id"] = "fixture-replacement-container"
+                    task["Status"]["ContainerStatus"]["ContainerID"] = container["Id"]
                     with self.upstream(replies) as (origin, requests), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
                         self.assertFalse(preview.nats_runtime_healthy(app, endpoint, key))
-                        replies[path] = healthy
+                        replies["/api/docker.getServiceContainersByAppName"] = (200, [{"containerId": task["ID"]}])
+                        replies["/api/docker.getConfig?containerId=" + task["ID"]] = (200, task)
+                        replies["/api/docker.getConfig?containerId=" + container["Id"]] = (200, container)
                         self.assertTrue(preview.nats_runtime_healthy(app, endpoint, key))
-                    self.assertEqual(sum(p.startswith("/api/docker.getServiceContainersByAppName") for p, _ in requests), 2)
+                    paths = [p.split("?", 1)[0] for p, _ in requests]
+                    self.assertEqual(paths.count("/api/docker.getServiceContainersByAppName"), 2)
+                    self.assertEqual(sum(p == path for p, _ in requests), 1)
+                    self.assertIn("/api/docker.getConfig?containerId=" + container["Id"], [p for p, _ in requests])
+
+    def test_nats_waits_for_a_running_task_and_healthy_container(self):
+        for scenario in ("no-tasks", "task-starting", "container-stopped", "health-starting", "no-health"):
+            with self.subTest(scenario=scenario):
+                app, replies = self.nats_replies()
+                task = replies["/api/docker.getConfig?containerId=fixture-task"][1]
+                container = replies["/api/docker.getConfig?containerId=fixture-container"][1]
+                if scenario == "no-tasks":
+                    replies["/api/docker.getServiceContainersByAppName"] = (200, [])
+                elif scenario == "task-starting":
+                    task["Status"]["State"] = "starting"
+                elif scenario == "container-stopped":
+                    container["State"]["Running"] = False
+                elif scenario == "health-starting":
+                    container["State"]["Health"]["Status"] = "starting"
+                else:
+                    del container["State"]["Health"]
+                with self.upstream(replies) as (origin, _), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
+                    self.assertFalse(preview.nats_runtime_healthy(app, endpoint, key))
 
     def test_nats_inspection_errors_and_identity_mismatches_stay_fatal(self):
+        data = load_contract("dokploy-v0.31.4")["data"]
         cases = [("task", 500, {"code": "INTERNAL_SERVER_ERROR"}),
                  ("task", 200, "malformed"), ("task", 200, False), ("task", 200, 0),
-                 ("task", 200, {"ID": "foreign", "ServiceID": "service", "Status": {"State": "running", "ContainerStatus": {"ContainerID": "container"}}}),
+                 ("task", 200, data["task"] | {"ID": "fixture-foreign-task"}),
                  ("service", 200, None), ("service", 200, {}),
                  ("service", 404, {"code": "NOT_FOUND"}),
-                 ("service", 200, {"ID": "foreign", "Spec": {"Name": "owned-nats"}}),
-                 ("service", 200, {"ID": "service", "Spec": {"Name": "foreign-nats"}}),
-                 ("container", 200, {"Id": "foreign", "State": {"Running": True, "Health": {"Status": "healthy"}}})]
+                 ("service", 200, data["service"] | {"ID": "fixture-foreign-service"}),
+                 ("service", 200, data["service"] | {"Spec": {"Name": "fixture-foreign-nats"}}),
+                 ("container", 200, data["container"] | {"Id": "fixture-foreign-container"})]
         for target, status, body in cases:
             with self.subTest(target=target, status=status, body=body):
                 app, replies = self.nats_replies()
-                replies["/api/docker.getConfig?containerId=" + target] = (status, body)
+                replies["/api/docker.getConfig?containerId=fixture-" + target] = (status, body)
                 with self.upstream(replies) as (origin, _), preview.dokploy_proxy(origin, {"DOKPLOY_TOKEN": "key"}) as (endpoint, key):
                     with self.assertRaises((preview.PreviewError, preview.ProbeError)):
                         preview.nats_runtime_healthy(app, endpoint, key)

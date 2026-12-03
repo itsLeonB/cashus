@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import config from "@/config/config";
 
 export function usePushNotifications() {
+  const isEnabled = Boolean(config.VAPID_PUBLIC_KEY);
   const [permission, setPermission] =
     useState<NotificationPermission>("default");
   const [isSupported, setIsSupported] = useState(false);
@@ -21,6 +22,8 @@ export function usePushNotifications() {
   }, []);
 
   const enableNotifications = async () => {
+    if (!isEnabled) return;
+
     if (!isSupported) {
       toast({
         variant: "destructive",
@@ -80,6 +83,7 @@ export function usePushNotifications() {
   };
 
   return {
+    isEnabled,
     permission,
     isSupported,
     enableNotifications,

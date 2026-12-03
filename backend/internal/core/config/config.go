@@ -73,8 +73,8 @@ func Load() error {
 		errs = errors.Join(errs, err)
 	}
 
-	var push Push
-	if err = envconfig.Process(push.Prefix(), &push); err != nil {
+	push, err := LoadPush()
+	if err != nil {
 		errs = errors.Join(errs, err)
 	}
 

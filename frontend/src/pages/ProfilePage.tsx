@@ -51,7 +51,7 @@ export default function ProfilePage() {
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
   const { toast } = useToast();
 
-  const { permission, isSupported, enableNotifications, isLoading } =
+  const { isEnabled, permission, isSupported, enableNotifications, isLoading } =
     usePushNotifications();
 
   const { data: transferMethods, isLoading: isLoadingTransferMethods } =
@@ -370,7 +370,7 @@ export default function ProfilePage() {
       </Card>
 
       {/* Notifications */}
-      <Card className="border-border/50">
+      {isEnabled && <Card className="border-border/50">
         <CardHeader>
           <CardTitle className="font-display flex items-center gap-2">
             Notifications
@@ -414,7 +414,7 @@ export default function ProfilePage() {
             )}
           </div>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* Security */}
       <Card className="border-border/50">

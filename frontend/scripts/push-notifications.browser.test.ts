@@ -4,6 +4,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
 
+interface CdpResponse {
+  id: number;
+  result?: unknown;
+  error?: unknown;
+}
+
+interface EvaluateResponse {
+  result: { value?: unknown };
+  exceptionDetails?: unknown;
+}
+
+interface NavigateResponse {
+  frameId: string;
+  errorText?: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 const chrome = process.env.CHROME_BIN || Bun.which("google-chrome") || Bun.which("chromium");
 for (const { key, scenario, name } of [
   { key: undefined, scenario: "existing", name: "absent public key disables push" },
@@ -40,18 +59,36 @@ for (const { key, scenario, name } of [
         await browser.exited;
         throw new Error(`Chrome startup failed: ${await startupErrors}`);
       }
-      const targets = await (await fetch(`http://localhost:${port}/json`)).json();
-      socket = new WebSocket(targets.find((target: { type: string }) => target.type === "page").webSocketDebuggerUrl);
+      const targets: unknown = await (await fetch(`http://localhost:${port}/json`)).json();
+      const target: unknown = Array.isArray(targets) ? targets.find((target: unknown) => isRecord(target) && target.type === "page") : undefined;
+      if (!isRecord(target) || typeof target.webSocketDebuggerUrl !== "string") throw new Error("Chrome page target missing");
+      socket = new WebSocket(target.webSocketDebuggerUrl);
       await new Promise<void>((resolve, reject) => { socket!.onopen = () => resolve(); socket!.onerror = reject; });
       let id = 0;
-      const pending = new Map<number, (result: any) => void>();
-      socket.onmessage = (event) => { const result = JSON.parse(String(event.data)); pending.get(result.id)?.(result); pending.delete(result.id); };
-      const command = (method: string, params = {}) => new Promise<any>((resolve, reject) => {
-        const current = ++id;
-        pending.set(current, (message) => message.error ? reject(new Error(JSON.stringify(message.error))) : resolve(message.result));
-        socket!.send(JSON.stringify({ id: current, method, params }));
-      });
-      const evaluate = async (expression: string) => {
+      const pending = new Map<number, (response: CdpResponse) => void>();
+      socket.onmessage = (event) => {
+        const response: unknown = JSON.parse(String(event.data));
+        if (!isRecord(response) || typeof response.id !== "number") return;
+        pending.get(response.id)?.({ id: response.id, result: response.result, error: response.error });
+        pending.delete(response.id);
+      };
+      async function command(method: "Runtime.evaluate", params: Record<string, unknown>): Promise<EvaluateResponse>;
+      async function command(method: "Page.navigate", params: Record<string, unknown>): Promise<NavigateResponse>;
+      async function command(method: "Runtime.evaluate" | "Page.navigate", params: Record<string, unknown>): Promise<EvaluateResponse | NavigateResponse> {
+        const result = await new Promise<unknown>((resolve, reject) => {
+          const current = ++id;
+          pending.set(current, (message) => message.error !== undefined ? reject(new Error(JSON.stringify(message.error))) : resolve(message.result));
+          socket!.send(JSON.stringify({ id: current, method, params }));
+        });
+        if (!isRecord(result)) throw new Error(`Invalid ${method} response`);
+        if (method === "Runtime.evaluate") {
+          if (!isRecord(result.result)) throw new Error("Invalid Runtime.evaluate result");
+          return { result: { value: result.result.value }, exceptionDetails: result.exceptionDetails };
+        }
+        if (typeof result.frameId !== "string" || (result.errorText !== undefined && typeof result.errorText !== "string")) throw new Error("Invalid Page.navigate result");
+        return { frameId: result.frameId, errorText: result.errorText };
+      }
+      const evaluate = async (expression: string): Promise<unknown> => {
         const result = await command("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
         if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
         return result.result.value;

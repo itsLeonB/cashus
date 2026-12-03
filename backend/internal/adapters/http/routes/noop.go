@@ -29,7 +29,7 @@ func BuildNoopAPI() (*gin.Engine, huma.API) {
 	router := gin.New()
 	api := humagin.New(router, httpapi.NewConfig())
 
-	handlers := handler.ProvideHandlers(&provider.Services{}, nil)
+	handlers := handler.ProvideHandlers(&provider.Services{}, nil, nil)
 	adminHandlers := adminHandler.ProvideHandlers(&adminProvider.Services{}, &adminProvider.Repositories{}, &provider.Services{})
 
 	noopAuth := func(c *gin.Context) {}

@@ -35,10 +35,10 @@ func (h *Handlers) Shutdown() {
 	h.emailLimiter.Stop()
 }
 
-func ProvideHandlers(services *provider.Services, transport *authgin.CookieTransport) *Handlers {
+func ProvideHandlers(services *provider.Services, transport *authgin.CookieTransport, previousTransports []*authgin.CookieTransport) *Handlers {
 	emailLimiter := middlewares.NewValueLimiter(3.0/3600, 3, time.Hour)
 
-	authHandler := NewAuthHandler(services.AuthKit, transport, services.Captcha, emailLimiter)
+	authHandler := NewAuthHandler(services.AuthKit, transport, services.Captcha, emailLimiter, previousTransports)
 
 	return &Handlers{
 		SplitReminder:         &SplitReminderHandler{Repository: services.SplitReminder},

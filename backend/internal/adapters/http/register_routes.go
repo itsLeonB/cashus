@@ -1,7 +1,10 @@
 package http
 
 import (
+	"fmt"
+	"net/http"
 	"os"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humagin"
 	"github.com/gin-gonic/gin"
@@ -22,20 +25,41 @@ import (
 func RegisterRoutes(router *gin.Engine, configs config.Config, services *provider.Services, adminServices *admin.Services, adminRepos *admin.Repositories) (func(), error) {
 	authCfg := configs.Auth
 
-	transport, err := authgin.NewCookieTransport(authgin.CookieConfig{
+	cookieCfg := authgin.CookieConfig{
 		Domain:     authCfg.CookieDomain,
 		Secure:     authCfg.CookieSecure,
 		SameSite:   authCfg.ParsedSameSite(),
 		AccessTTL:  authCfg.TokenDuration,
 		RefreshTTL: authCfg.RefreshTokenDuration,
-	})
+	}
+	transport, err := authgin.NewCookieTransport(cookieCfg)
 	if err != nil {
 		return nil, err
 	}
 
+	var previousTransports []*authgin.CookieTransport
+	currentDomain := strings.ToLower(strings.TrimLeft(strings.TrimSpace(cookieCfg.Domain), "."))
+	for _, domain := range authCfg.CookiePreviousDomains {
+		domain = strings.ToLower(strings.TrimLeft(strings.TrimSpace(domain), "."))
+		if domain == "" || domain == currentDomain {
+			continue
+		}
+		// Invalid domains make net/http omit Domain, risking host-only cookies.
+		if err := (&http.Cookie{Name: "domain", Domain: domain}).Valid(); err != nil {
+			return nil, fmt.Errorf("invalid previous cookie domain: %w", err)
+		}
+		previousCfg := cookieCfg
+		previousCfg.Domain = domain
+		previous, err := authgin.NewCookieTransport(previousCfg)
+		if err != nil {
+			return nil, err
+		}
+		previousTransports = append(previousTransports, previous)
+	}
+
 	authMW := authgin.AuthMiddleware(services.AuthKit, transport, authkit.RequireAuth)
 
-	handlers := handler.ProvideHandlers(services, transport)
+	handlers := handler.ProvideHandlers(services, transport, previousTransports)
 	adminHandlers := adminHandler.ProvideHandlers(adminServices, adminRepos, services)
 	mw := middlewares.Provide(configs.App, adminServices.Kit)
 

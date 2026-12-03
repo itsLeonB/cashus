@@ -44,10 +44,13 @@ if command == "init":
   time.sleep(0.5); os.close(fd); marker.unlink()
 if command == "show":
  print(json.dumps({"resource_changes":[{"mode":"managed","type":"neon_branch","address":"neon_branch.preview","change":{"actions":["delete"]}}]}))
-if command == "apply":
+if command == "output":
+ print(json.dumps({"frontend_url":"https://pr-123.example.test"}))
+if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
  failure = os.environ.get("PREVIEW_TEST_FAILURE")
  if failure:
-  print("synthetic-provider-secret", file=sys.stderr)
+  print(os.environ.get("PREVIEW_TEST_STDOUT", ""))
+  print(os.environ.get("PREVIEW_TEST_STDERR", "synthetic-provider-secret"), file=sys.stderr)
   if failure == "emergency":
    sys.stderr.buffer.write(bytes([255, 10]))
    print(json.dumps({"encryption_version":"v0","encrypted_data":"synthetic-recovery-state"}), file=sys.stderr)

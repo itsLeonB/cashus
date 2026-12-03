@@ -189,6 +189,8 @@ actual disposable PR targets and shared-host use before any mutation. Plan also
 writes a transient remote lock; read-only cloud approval does not authorize it.
 The CLI prints resource actions, never raw plans/provider errors. It blocks `TF_LOG`, removes inherited `TF_CLI_ARGS` and command-specific variants, and never disables locking. Each run initializes its own temporary `TF_DATA_DIR`; the remote lock protects state writes, with a 60-second wait.
 
+Failure messages add only known resource addresses, Dokploy HTTP status codes, and allowlisted Vercel create-error codes. Unknown formats use the fixed withheld-output message. Summaries, details, URLs, IDs and unknown codes stay hidden. These fields do not prove remote resource or saved-state status.
+
 State and saved plans enforce native AES-GCM encryption; the key is not a variable or backend credential. Private temporary input files contain public settings/references only. Ordinary failures keep captured output in memory; state-write failures keep private recovery output as described below.
 
 An ordinary same-revision reapply should have no deploy changes, but it does not
@@ -213,7 +215,7 @@ leave the previous frontend available; verify this against the real account.
 
 A failed operation can leave remote state incomplete if the final write fails. Remote builds can continue when the CLI stops. Inspect the server and current state before retry; never reset state to retry.
 
-For a state-write failure, the CLI saves captured recovery output in `.preview/pr-N/recovery-*.log` with mode `0600`. The PR directory uses mode `0700`; run-directory cleanup leaves the recovery file intact. This file can contain secrets and OpenTofu’s emitted emergency state: never upload it or paste its contents into logs.
+For a state-write failure, the CLI saves captured recovery output in `.preview/pr-N/recovery-*.log` with mode `0600`. The PR directory uses mode `0700`; run-directory cleanup leaves the recovery file intact. This file can contain secrets and OpenTofu’s emitted emergency state: never upload it or paste its contents into logs. In JSON UI output, the emergency state is the `state` object in the `Emergency state dump` log event.
 
 **Do not retry apply or destroy until state recovery is complete.** Check OpenTofu’s `errored.tfstate` backup or extract its emergency JSON privately from the recovery file. With approval, initialize a fresh private `TF_DATA_DIR` using the same R2 bucket/key and encryption key, then verify lineage, serial and resource ownership before recovery under the native lock. Do not force-push state or create a second state owner.
 

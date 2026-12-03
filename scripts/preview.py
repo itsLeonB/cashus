@@ -405,11 +405,55 @@ def cloud_preflight(config):
     return targets[0]["value"].rstrip(".")
 
 
+def tofu_failure_details(output):
+    # Pinned 1.12.12 JSON UI: diagnostics carry address/detail; log.state carries emergency state.
+    state_failure = bool(re.search(r"Failed\s+to\s+persist\s+state\s+to\s+backend", output))
+    metadata = set()
+    vercel = {"vercel_alias.preview": "alias", "vercel_deployment.preview": "deployment"}
+    dokploy = {"dokploy_environment.preview", "dokploy_network.preview", "dokploy_application.nats",
+               'dokploy_application.workload["api"]', 'dokploy_application.workload["worker"]',
+               'dokploy_application.workload["migrator"]', "dokploy_mount.nats", "dokploy_domain.api"}
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(event, dict) or event.get("@module") != "tofu.ui":
+            continue
+        if (event.get("type") == "log" and event.get("@message") == "Emergency state dump"
+                and "state" in event):
+            state_failure = True
+        diagnostic = event.get("diagnostic")
+        if event.get("type") != "diagnostic" or not isinstance(diagnostic, dict):
+            continue
+        if diagnostic.get("summary") == "Failed to persist state to backend":
+            state_failure = True
+        address, detail = diagnostic.get("address"), diagnostic.get("detail")
+        if (event.get("@level") != "error" or diagnostic.get("severity") != "error"
+                or not isinstance(diagnostic.get("summary"), str)
+                or not isinstance(address, str) or not isinstance(detail, str)):
+            continue
+        # Only these pinned provider formats and literal owned addresses yield metadata.
+        if address in vercel:
+            prefix = f"Could not create {vercel[address]}, unexpected error: "
+            code = re.match(re.escape(prefix) + r"(cert_missing|git_branch_not_found) - ", detail)
+            if code:
+                metadata.add(f"resource={address} code={code[1]}")
+        elif address in dokploy:
+            status = re.fullmatch(
+                r"(?:GET|POST) /(?:application|environment|network|mount|domain)\.[A-Za-z]+: "
+                r"[\s\S]* \(code [^,\r\n]*, http ([1-5][0-9]{2})\)", detail)
+            if status:
+                metadata.add(f"resource={address} HTTP={status[1]}")
+    return state_failure, sorted(metadata)
+
+
 def run_tofu(binary, module, arguments, env, recovery_dir=None):
     result = subprocess.run([binary, "-chdir=" + str(module), *arguments], env=env,
                             text=True, encoding="utf-8", errors="replace", capture_output=True)
     if result.returncode:
-        if recovery_dir is not None and re.search(r"Failed\s+to\s+persist\s+state\s+to\s+backend", result.stdout + result.stderr):
+        state_failure, metadata = tofu_failure_details(result.stdout + "\n" + result.stderr)
+        if recovery_dir is not None and state_failure:
             try:
                 with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="recovery-", suffix=".log",
                                                  dir=recovery_dir, delete=False) as recovery:
@@ -419,7 +463,8 @@ def run_tofu(binary, module, arguments, env, recovery_dir=None):
             except OSError:
                 raise PreviewError("State persistence failed and recovery output could not be saved. Do not retry; remote state may be incomplete.") from None
             raise PreviewError(f"State persistence failed. Private recovery output: {recovery.name}. Do not retry until state recovery is complete.")
-        raise PreviewError(f"OpenTofu {arguments[0]} failed (exit {result.returncode}); raw output withheld, remote state retained.")
+        safe_details = " Safe diagnostics: " + "; ".join(metadata) + "." if metadata else ""
+        raise PreviewError(f"OpenTofu {arguments[0]} failed (exit {result.returncode}); raw output withheld, remote state retained." + safe_details)
     return result.stdout
 
 
@@ -515,8 +560,8 @@ def lifecycle(args, config, endpoint, proxy_key):
         plan = directory / "preview.tfplan"
         backend_path.write_text(json.dumps(backend))
         variables.write_text(json.dumps(inputs))
-        run_tofu(binary, module, ["init", "-reconfigure", "-input=false", "-lockfile=readonly", "-backend-config=" + str(backend_path)], env)
-        command = ["plan", "-input=false", "-lock-timeout=60s", "-out=" + str(plan), "-var-file=" + str(variables)]
+        run_tofu(binary, module, ["init", "-json", "-reconfigure", "-input=false", "-lockfile=readonly", "-backend-config=" + str(backend_path)], env)
+        command = ["plan", "-json", "-input=false", "-lock-timeout=60s", "-out=" + str(plan), "-var-file=" + str(variables)]
         if destroying:
             command.append("-destroy")
         run_tofu(binary, module, command, env)
@@ -524,7 +569,7 @@ def lifecycle(args, config, endpoint, proxy_key):
         print(json.dumps({"pr": args.pr, "changes": actions}))
         if args.command == "plan":
             return
-        run_tofu(binary, module, ["apply", "-input=false", "-lock-timeout=60s", str(plan)], env, recovery_dir=workspace)
+        run_tofu(binary, module, ["apply", "-json", "-input=false", "-lock-timeout=60s", str(plan)], env, recovery_dir=workspace)
         if destroying:
             print("OpenTofu destroy finished. Keep encrypted remote state until live resource cleanup is verified.")
         else:

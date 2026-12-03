@@ -20,6 +20,8 @@ import urllib.parse
 
 from dokploy_diagnostics import curl_quote, inspect_object, ProbeError
 
+ROUTING_BRANCH = "cashus-preview-alias/routing"
+
 PUBLIC_RUNTIME = frozenset("""
 APP_ENV APP_PORT APP_TIMEOUT APP_BUCKET_NAME_EXPENSE_BILL APP_BUCKET_NAME_TRANSFER_METHODS
 AUTH_TOKEN_DURATION AUTH_REFRESH_TOKEN_DURATION AUTH_ISSUER AUTH_HASH_COST AUTH_STATE_STORE
@@ -317,7 +319,25 @@ OAUTH_GOOGLE_CLIENT_ID LANGFUSE_PUBLIC_KEY LANGFUSE_BASE_URL LLM_BASE_URL LLM_MO
             raise PreviewError("Replace empty/example config values before deployment.")
 
 
+def check_routing_branch():
+    root = Path(__file__).resolve().parent.parent
+    remote = "refs/remotes/origin/" + ROUTING_BRANCH
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        subprocess.run(["git", "fetch", "--no-tags", "origin", "refs/heads/" + ROUTING_BRANCH + ":" + remote],
+                       cwd=root, env=env, check=True, capture_output=True, timeout=45)
+        result = subprocess.run(["git", "show", remote + ":frontend/vercel.json"],
+                                cwd=root, env=env, check=True, capture_output=True, text=True, timeout=10)
+        config = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise PreviewError("Cannot read the permanent routing branch; create it with Git deployments disabled first.") from None
+    if (not isinstance(config, dict) or not isinstance(config.get("git"), dict)
+            or config["git"].get("deploymentEnabled") is not False):
+        raise PreviewError("The permanent routing branch must disable Git deployments in frontend/vercel.json.")
+
+
 def cloud_preflight(config):
+    check_routing_branch()
     settings = config["settings"]
     zone = json_api("https://api.cloudflare.com/client/v4/zones/" + settings["cloudflare_zone_id"],
                     {"Authorization": "Bearer " + secret_env("CLOUDFLARE_API_TOKEN")})["result"]
@@ -365,8 +385,9 @@ def check_plan(plan, destroying=False):
             raise PreviewError("Preview plans may not read provider data sources across the state boundary.")
         address = resource["address"]
         change = resource["change"]["actions"]
-        if resource["type"] == "vercel_project_domain" and "create" in change:
-            raise PreviewError("Preview hostnames require direct aliases, not project-domain registration.")
+        if (resource["type"] == "vercel_project_domain" and any(action in change for action in ("create", "update"))
+                and (resource["change"].get("after") or {}).get("git_branch") != ROUTING_BRANCH):
+            raise PreviewError("Preview domains must use the permanent non-deploying routing branch.")
         if resource["type"] not in allowed:
             raise PreviewError("Plan includes an unapproved resource type.")
         if not destroying and "delete" in change and address not in {"vercel_deployment.preview", "terraform_data.nats_start", "terraform_data.backend_retry[0]"}:

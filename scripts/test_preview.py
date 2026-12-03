@@ -178,12 +178,46 @@ MAIL_SENDER_MAIL MAIL_SENDER_NAME OAUTH_GOOGLE_CLIENT_ID LANGFUSE_PUBLIC_KEY LAN
         self.assertEqual(config["infisical"]["site_url"], "https://infisical.example.test")
 
 
+class RoutingBranchTest(unittest.TestCase):
+    def test_permanent_routing_branch_must_disable_git_deployments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "git"
+            record = root / "calls.jsonl"
+            binary.write_text('''#!/usr/bin/python3
+import json, os, sys
+with open(os.environ["PREVIEW_TEST_GIT_RECORD"], "a") as f: f.write(json.dumps(sys.argv[1:])+"\\n")
+if os.environ.get("PREVIEW_TEST_GIT_FAIL"): sys.exit(1)
+if sys.argv[1] == "fetch": sys.exit(0)
+if sys.argv[1] == "show":
+ print(json.dumps({"git": {"deploymentEnabled": os.environ["PREVIEW_TEST_DEPLOY_ENABLED"] == "true"}})); sys.exit(0)
+sys.exit(2)
+''')
+            binary.chmod(0o700)
+            env = {"PATH": str(root) + os.pathsep + os.environ["PATH"],
+                   "PREVIEW_TEST_GIT_RECORD": str(record), "PREVIEW_TEST_DEPLOY_ENABLED": "false"}
+            with patch.dict(os.environ, env):
+                preview.check_routing_branch()
+                with patch.dict(os.environ, {"PREVIEW_TEST_DEPLOY_ENABLED": "true"}):
+                    with self.assertRaisesRegex(preview.PreviewError, "disable Git deployments"):
+                        preview.check_routing_branch()
+                with patch.dict(os.environ, {"PREVIEW_TEST_GIT_FAIL": "1"}):
+                    with self.assertRaises(preview.PreviewError):
+                        preview.check_routing_branch()
+            calls = [json.loads(line) for line in record.read_text().splitlines()]
+            self.assertTrue(all(call[0] in ("fetch", "show") for call in calls))
+            self.assertTrue(all("cashus-preview-alias/routing" in " ".join(call) for call in calls))
+
+
 class PlanBoundaryTest(unittest.TestCase):
-    def test_direct_aliases_replace_new_project_domain_registration(self):
+    def test_project_domains_require_the_non_deploying_routing_branch(self):
         resource = {"mode": "managed", "type": "vercel_project_domain",
-                    "address": "vercel_project_domain.preview", "change": {"actions": ["create"]}}
-        with self.assertRaisesRegex(preview.PreviewError, "direct aliases"):
+                    "address": "vercel_project_domain.preview",
+                    "change": {"actions": ["create"], "after": {"git_branch": "feature/test"}}}
+        with self.assertRaises(preview.PreviewError):
             preview.check_plan({"resource_changes": [resource]})
+        resource["change"]["after"]["git_branch"] = "cashus-preview-alias/routing"
+        self.assertEqual(preview.check_plan({"resource_changes": [resource]})[0]["actions"], ["create"])
         resource["change"]["actions"] = ["delete"]
         self.assertEqual(preview.check_plan({"resource_changes": [resource]}, destroying=True)[0]["actions"], ["delete"])
 

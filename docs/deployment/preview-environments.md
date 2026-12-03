@@ -34,7 +34,7 @@ There are no OpenTofu workspaces or state deletion/reset commands. Never copy an
 existing PR into a fresh backend or remove a retained resource from state to retry.
 
 OpenTofu owns the branch/endpoint, environment, private overlay, apps, mounts,
-API route, individual DNS records, frontend deployment/direct alias, and signing
+API route, individual DNS records, frontend deployment/domain/alias, and signing
 keys. Names and retained resources do not depend on source revision.
 
 ### Provider exceptions
@@ -107,9 +107,11 @@ key during installation; the lockfile records its release checksums.
    app authentication is the only access gate. Reconciliation does not change
    production Git or native-preview settings.
 
-   Keep the base domain registered and verified on the permanent Vercel project. PR hostnames use direct deployment aliases, not project-domain registrations or branch selectors. Native deployments remain Vercel-owned and outside per-PR cleanup.
+   Keep the base domain registered and verified on the permanent Vercel project. Create the permanent `cashus-preview-alias/routing` branch with `git.deploymentEnabled` set to `false` in its `frontend/vercel.json` from its first commit. Never build it, merge it into app branches, or remove it during PR cleanup.
 
-   The legacy `cashus-preview-alias/` namespace stays blocked as an app source. The tool creates no selector branches. Verify each alias points to its owned deployment and has no automatically tracked project-domain entry.
+   PR project domains track only that non-deploying branch so Vercel manages their TLS certificates. Explicit per-PR aliases select the actual deployments; native builds from source or production branches must not retarget them. Native deployments remain Vercel-owned and outside per-PR cleanup.
+
+   The CLI fetches the routing branch and checks that Git deployments remain disabled before preflight completes. It rejects the `cashus-preview-alias/` namespace as an app source. Verify alias ownership and domain branch tracking on the real account.
 5. Register the exact Google callback for each test preview:
    `https://pr-N.cashus.online/auth/google/callback`. Google does not support
    wildcard redirect URIs. The tooling generates URLs but does not manage Google
@@ -147,7 +149,7 @@ values are not secrets.
 Managed deployments set `CASHUS_MANAGED_PREVIEW=true` to bypass the frontend-only diff skip. Native builds keep their existing diff check. Keep this flag out of project/shared environments.
 
 Vercel supplies the current CNAME target through its registered base-domain config.
-The PR owns only its DNS records and direct alias, never the parent registration. API DNS uses the Cloudflare proxy to match production ingress; the frontend CNAME stays DNS-only.
+The PR owns its DNS records, project domain and alias, never the parent registration or permanent routing branch. API DNS uses the Cloudflare proxy to match production ingress; the frontend CNAME stays DNS-only.
 
 Preflight checks names and configuration, not private values, provider delivery
 restrictions or GCS IAM grants. Missing required secret names fail before

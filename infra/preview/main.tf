@@ -257,6 +257,14 @@ resource "cloudflare_dns_record" "frontend" {
   proxied = false
   ttl     = 1
 }
+resource "vercel_project_domain" "preview" {
+  project_id     = var.settings.vercel_project_id
+  team_id        = var.settings.vercel_team_id
+  domain         = local.frontend_host
+  git_branch     = "cashus-preview-alias/routing"
+  wait_for_ready = true
+  depends_on     = [cloudflare_dns_record.frontend]
+}
 resource "vercel_deployment" "preview" {
   project_id        = var.settings.vercel_project_id
   team_id           = var.settings.vercel_team_id
@@ -270,9 +278,8 @@ resource "vercel_deployment" "preview" {
 }
 resource "vercel_alias" "preview" {
   team_id       = var.settings.vercel_team_id
-  alias         = local.frontend_host
+  alias         = vercel_project_domain.preview.domain
   deployment_id = vercel_deployment.preview.id
-  depends_on    = [cloudflare_dns_record.frontend]
 }
 
 output "preview" {

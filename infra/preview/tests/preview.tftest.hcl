@@ -57,7 +57,11 @@ run "merge_and_domains" {
   }
   assert {
     condition     = vercel_alias.preview.alias == "pr-35.cashus.online"
-    error_message = "Each PR must own its direct alias, not a source-branch domain assignment."
+    error_message = "Each PR must own its alias, not a source-branch domain assignment."
+  }
+  assert {
+    condition     = vercel_project_domain.preview.git_branch == "cashus-preview-alias/routing" && vercel_project_domain.preview.git_branch != var.source_branch
+    error_message = "Only the permanent non-deploying routing branch may control automatic domain assignment."
   }
   assert {
     condition     = cloudflare_dns_record.api.proxied && !cloudflare_dns_record.frontend.proxied
@@ -140,6 +144,6 @@ run "second_preview" {
   }
   assert {
     condition     = vercel_alias.preview.alias == "pr-36.cashus.online" && var.source_branch == "feature/test"
-    error_message = "Two PRs on the same source branch must keep separate direct aliases."
+    error_message = "Two PRs on the same source branch must keep separate aliases."
   }
 }

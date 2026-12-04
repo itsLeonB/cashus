@@ -160,11 +160,12 @@ class PreviewDiagnosticTest(unittest.TestCase):
         with self.cli() as (root, env, _):
             for args in (["show", "-json", "saved.plan"], ["output", "-json", "preview"]):
                 with self.subTest(command=args[0]):
-                    text = preview.run_tofu(env["TOFU"], root, args, env)
                     expected = {"resource_changes": [{"mode": "managed", "type": "neon_branch",
                                 "address": "neon_branch.preview", "change": {"actions": ["delete"]}}]}
                     if args[0] == "output":
                         expected = {"frontend_url": "https://pr-123.example.test"}
+                    env["PREVIEW_TEST_PLAN"] = json.dumps(expected)
+                    text = preview.run_tofu(env["TOFU"], root, args, env)
                     self.assertEqual(text, json.dumps(expected) + "\n")
 
 

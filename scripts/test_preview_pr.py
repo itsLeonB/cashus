@@ -372,7 +372,9 @@ class InfrastructureTest(unittest.TestCase):
 
     def test_database_deletion_without_an_in_apply_guard_is_refused(self):
         fixture = test_preview_safety.PreviewSafetyCLITest()
-        with fixture.cli() as (root, env, _), patch.dict(os.environ, env), \
+        plan = {"resource_changes": [{"mode": "managed", "type": "neon_branch", "address": "neon_branch.preview",
+                                      "change": {"actions": ["delete"]}}]}
+        with fixture.cli() as (root, env, _), patch.dict(os.environ, env, PREVIEW_TEST_PLAN=json.dumps(plan)), \
                 patch.object(preview, "__file__", str(root / "scripts/preview.py")):
             infra = preview_pr.Infrastructure(preview.load_config(root / "config.json"), 123, "proxy", "key")
             with self.assertRaises(preview_pr.PreviewError) as error:

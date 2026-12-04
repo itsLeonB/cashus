@@ -43,7 +43,9 @@ if command == "init":
   fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
   time.sleep(0.5); os.close(fd); marker.unlink()
 if command == "show":
- print(json.dumps({"resource_changes":[{"mode":"managed","type":"neon_branch","address":"neon_branch.preview","change":{"actions":["delete"]}}]}))
+ print(os.environ.get("PREVIEW_TEST_PLAN", json.dumps({"resource_changes":[
+  {"mode":"managed","type":"neon_branch","address":"neon_branch.preview","change":{"actions":["delete"]}},
+  {"mode":"managed","type":"terraform_data","address":"terraform_data.database_guard","change":{"actions":["delete"]}}]})))
 if command == "output":
  print(json.dumps({"frontend_url":"https://pr-123.example.test"}))
 if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
@@ -79,6 +81,26 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
     def test_fake_tofu_uses_the_interpreter_running_the_tests(self):
         with self.cli() as (_, env, _):
             self.assertEqual(Path(env["TOFU"]).read_text().splitlines()[0], "#!" + sys.executable)
+
+    def test_manual_database_destroy_requires_deletion_of_the_closure_guard(self):
+        for kind in ("neon_branch", "neon_endpoint"):
+            for guard_actions in (None, ["no-op"], ["create"], ["delete", "create"], ["delete"]):
+                with self.subTest(kind=kind, guard_actions=guard_actions), self.cli() as (root, env, command):
+                    changes = [{"mode": "managed", "type": kind, "address": kind + ".preview",
+                                "change": {"actions": ["delete"]}}]
+                    if guard_actions is not None:
+                        changes.append({"mode": "managed", "type": "terraform_data", "address": "terraform_data.database_guard",
+                                        "change": {"actions": guard_actions}})
+                    env["PREVIEW_TEST_PLAN"] = json.dumps({"resource_changes": changes})
+                    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=15)
+                    commands = [entry["command"] for entry in self.calls(root)]
+                    if guard_actions == ["delete"]:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("apply", commands)
+                    else:
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn("closure guard", result.stderr)
+                        self.assertNotIn("apply", commands)
 
     def test_r2_does_not_inherit_an_aws_session_token(self):
         with self.cli() as (root, env, command):

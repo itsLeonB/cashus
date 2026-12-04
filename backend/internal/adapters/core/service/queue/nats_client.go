@@ -11,7 +11,6 @@ import (
 	"github.com/itsLeonB/cashback/internal/core/service/queue"
 	"github.com/itsLeonB/ungerr"
 	"github.com/nats-io/nats.go/jetstream"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // natsClient publishes tasks to JetStream. open yields the JetStream context
@@ -67,14 +66,10 @@ func (nc *natsClient) Shutdown() error {
 }
 
 func (nc *natsClient) AsyncEnqueue(ctx context.Context, msg queue.TaskMessage) {
-	parentSpanCtx := trace.SpanContextFromContext(ctx)
 	go func() {
-		detached, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// Finish queued work after the request ends, with its values and a fresh deadline.
+		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-
-		if parentSpanCtx.IsValid() {
-			detached = trace.ContextWithSpanContext(detached, parentSpanCtx)
-		}
 
 		if err := nc.Enqueue(detached, msg); err != nil {
 			logger.Error(err)

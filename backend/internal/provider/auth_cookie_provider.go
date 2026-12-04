@@ -30,7 +30,7 @@ func ProvideAuthCookieTransports(authCfg config.Auth) (*authgin.CookieTransport,
 			continue
 		}
 		// Invalid domains make net/http omit Domain, risking host-only cookies.
-		if err := (&http.Cookie{Name: "domain", Domain: domain}).Valid(); err != nil {
+		if err := (&http.Cookie{Name: "domain", Domain: domain}).Valid(); err != nil { // #nosec G124 -- Validates the domain only; this cookie is never sent.
 			return nil, nil, fmt.Errorf("invalid previous cookie domain %q: %w", domain, err)
 		}
 		previousCfg := cookieCfg

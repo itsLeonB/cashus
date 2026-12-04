@@ -32,6 +32,9 @@ type Migrate struct {
 }
 
 func Setup(db *sql.DB, lockTimeout time.Duration) (*Migrate, error) {
+	if lockTimeout < time.Second {
+		return nil, fmt.Errorf("migration lock timeout must be at least 1s")
+	}
 	locker, err := lock.NewPostgresSessionLocker(
 		lock.WithLockTimeout(1, uint64(lockTimeout/time.Second)),
 		lock.WithUnlockTimeout(1, 5),

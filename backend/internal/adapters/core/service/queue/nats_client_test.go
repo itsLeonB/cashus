@@ -5,11 +5,14 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/itsLeonB/cashback/internal/adapters/core/service/natsconn/natsconntest"
 	"github.com/itsLeonB/cashback/internal/core/logger"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestMain(m *testing.M) {
@@ -25,9 +28,15 @@ type fakeJS struct {
 	jetstream.JetStream
 	publishErr error
 	published  []string
+	onPublish  func(context.Context) error
 }
 
-func (f *fakeJS) Publish(_ context.Context, subject string, _ []byte, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+func (f *fakeJS) Publish(ctx context.Context, subject string, _ []byte, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	if f.onPublish != nil {
+		if err := f.onPublish(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if f.publishErr != nil {
 		return nil, f.publishErr
 	}
@@ -84,4 +93,65 @@ func TestNATSTaskQueue_Enqueue_UsesSharedJetStream(t *testing.T) {
 
 	assert.NoError(t, q.Enqueue(context.Background(), fakeMsg{}))
 	assert.Equal(t, []string{"fake.type"}, js.published)
+}
+
+func TestPerCallNATSTaskQueue_AsyncEnqueue_DetachesCancellation(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		publishErr error
+		wait       bool
+	}{
+		{name: "success"},
+		{name: "publish error", publishErr: errors.New("publish failed")},
+		{name: "timeout", wait: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				type requestKey struct{}
+				parent := trace.NewSpanContext(trace.SpanContextConfig{
+					TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled,
+				})
+				ctx := trace.ContextWithSpanContext(context.WithValue(t.Context(), requestKey{}, "request"), parent)
+				ctx, cancel := context.WithTimeout(ctx, time.Second)
+				cancel()
+				started := time.Now()
+				closed := make(chan struct{})
+				js := &fakeJS{publishErr: tt.publishErr, onPublish: func(ctx context.Context) error {
+					assert.NoError(t, ctx.Err(), "request cancellation must not abort async publish")
+					assert.Equal(t, "request", ctx.Value(requestKey{}))
+					assert.Equal(t, parent, trace.SpanContextFromContext(ctx))
+					deadline, ok := ctx.Deadline()
+					assert.True(t, ok)
+					assert.Equal(t, started.Add(5*time.Second), deadline)
+					if tt.wait {
+						<-ctx.Done()
+						assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+						return ctx.Err()
+					}
+					return nil
+				}}
+				connects, closes := 0, 0
+				q := NewPerCallNATSTaskQueue(func(ctx context.Context) (jetstream.JetStream, func(), error) {
+					assert.NoError(t, ctx.Err())
+					assert.Equal(t, "request", ctx.Value(requestKey{}))
+					connects++
+					return js, func() { closes++; close(closed) }, nil
+				})
+
+				q.AsyncEnqueue(ctx, fakeMsg{})
+				synctest.Wait()
+				if tt.wait {
+					assert.Equal(t, 0, closes)
+					time.Sleep(5 * time.Second)
+				}
+				<-closed
+				synctest.Wait()
+				assert.Equal(t, 1, connects)
+				assert.Equal(t, 1, closes)
+				if tt.publishErr == nil && !tt.wait {
+					assert.Equal(t, []string{"fake.type"}, js.published)
+				}
+			})
+		})
+	}
 }

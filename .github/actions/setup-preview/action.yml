@@ -19,7 +19,7 @@ runs:
         echo "$RUNNER_TEMP/preview-bin" >> "$GITHUB_PATH"
     - name: Write trusted public inputs
       if: env.PREVIEW_CONFIG_JSON != ''
-      shell: scripts/python.sh {0}
+      shell: sh scripts/python.sh {0}
       run: |
         import json, os, pathlib
         path = pathlib.Path("infra/preview/config.local.json")

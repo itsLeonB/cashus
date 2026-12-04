@@ -47,6 +47,7 @@ def changes(args):
     if args.pre_push:
         paths = set()
         all_checks = False
+        args.pushes_commits = False
         for line in sys.stdin:
             fields = line.split()
             if len(fields) != 4:
@@ -54,6 +55,7 @@ def changes(args):
             _, local, _, remote = fields
             if local == ZERO:
                 continue
+            args.pushes_commits = True
             if git("rev-parse", local + "^{commit}") != git("rev-parse", "HEAD"):
                 raise ValueError("pre-push must check the current HEAD; check out the pushed commit first")
             if git("status", "--porcelain"):
@@ -187,7 +189,7 @@ def main():
         if args.staged and paths & names("diff", "--name-only", "-z"):
             raise ValueError("staged files have unstaged edits; stage or stash those edits before checking")
         before = fingerprint()
-        if args.pre_push and git("status", "--porcelain"):
+        if args.pre_push and args.pushes_commits and git("status", "--porcelain"):
             raise ValueError("pre-push requires a clean worktree so checks match the pushed commit")
         receipt = {"sha": plan["sha"], "input_sha256": before, "phase": args.phase,
                    "invocation": sys.argv[1:], "paths": plan["paths"], "checks": []}

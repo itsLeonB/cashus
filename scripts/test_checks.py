@@ -144,6 +144,22 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual(self.selected_scopes(json.loads(deletion.stdout)), set())
         self.assertNotEqual(self.cli("--pre-push", input="bad input\n").returncode, 0)
 
+    def test_deletion_only_push_allows_unrelated_dirty_files(self):
+        self.commit("backend/model.go", "committed")
+        head = self.git("rev-parse", "HEAD").strip()
+        (self.root / "backend/model.go").write_text("unrelated local edit")
+        zero = "0" * 40
+        deletion = f"refs/heads/old {zero} refs/heads/old {head}\n"
+        result = self.cli("--pre-push", input=deletion)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("RUN ", result.stdout)
+        update = f"refs/heads/test {head} refs/heads/test {self.base}\n"
+        for refs in (update, deletion + update):
+            with self.subTest(refs=refs):
+                result = self.cli("--pre-push", input=refs)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("pre-push requires a clean worktree", result.stderr)
+
     def test_local_staged_push_and_ci_selection_match(self):
         self.commit("backend/model.go", "fixture")
         head = self.git("rev-parse", "HEAD").strip()

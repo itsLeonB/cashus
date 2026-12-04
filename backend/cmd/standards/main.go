@@ -1,4 +1,5 @@
-// standards checks the mechanical subset of backend Go conventions.
+// standards checks source-derived test filenames, wrapping of returned library
+// errors, operation-specific error context, and preservation of error causes.
 package main
 
 import (

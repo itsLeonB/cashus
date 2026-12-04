@@ -750,13 +750,6 @@
   },
   {
     "file": "internal/domain/service/group_expense_service.go",
-    "line": 309,
-    "column": 2,
-    "rule": "library-error-wrap",
-    "source": "return splitFees, splitErr"
-  },
-  {
-    "file": "internal/domain/service/group_expense_service.go",
     "line": 687,
     "column": 3,
     "rule": "library-error-wrap",

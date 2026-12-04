@@ -129,12 +129,18 @@ def run_check(check):
         except subprocess.TimeoutExpired:
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=20)  # Allow the disposable DB cleanup trap up to 15 seconds.
-            except subprocess.TimeoutExpired:
+            cleanup_deadline = time.monotonic() + 20  # DB cleanup traps can take 15 seconds.
+            while time.monotonic() < cleanup_deadline:
+                process.poll()  # Reap the leader without assuming its descendants exited.
+                try:
+                    os.killpg(process.pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
                 with suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+            process.wait()
             return "failed", 124, round(time.monotonic() - started, 2)
     except OSError as error:
         print(f"{check['id']}: {error}", file=sys.stderr)

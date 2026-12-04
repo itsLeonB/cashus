@@ -88,8 +88,11 @@ func waitForVerifiedTLS(env []string, timeout time.Duration) error {
 
 func (d *testDatabase) command(name string, args ...string) string {
 	d.t.Helper()
-	out, err := exec.Command(name, args...).CombinedOutput()
-	require.NoError(d.t, err, "%s: %s", name, out)
+	cmd := exec.Command(name, args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	require.NoError(d.t, err, "%s: %s%s", name, out, stderr.String())
 	return string(out)
 }
 
@@ -106,6 +109,38 @@ func (d *testDatabase) cli(overrides ...string) *exec.Cmd {
 	cmd.Dir = d.t.TempDir() // An unrelated .env must not configure the migrator.
 	cmd.Env = append(append([]string{"PATH=" + os.Getenv("PATH")}, d.env...), overrides...)
 	return cmd
+}
+
+func TestDockerStartupProgressDoesNotChangeContainerID(t *testing.T) {
+	docker, err := exec.LookPath("docker")
+	require.NoError(t, err)
+	directory := t.TempDir()
+	containerFile := filepath.Join(directory, "container")
+	// Keep the owned container removable even if startup rejects the injected diagnostics.
+	t.Cleanup(func() {
+		data, err := os.ReadFile(containerFile)
+		if err == nil && strings.TrimSpace(string(data)) != "" {
+			out, err := exec.Command(docker, "rm", "-f", strings.TrimSpace(string(data))).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+		}
+	})
+	script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = run ]; then
+    %q "$@" > %q
+    status=$?
+    printf 'fixture: Docker image pull progress\n' >&2
+    IFS= read -r container < %q
+    printf '%%s\n' "$container"
+    exit "$status"
+fi
+exec %q "$@"
+`, docker, containerFile, containerFile, docker)
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "docker"), []byte(script), 0o700))
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	db := newTestDatabase(t)
+	out, err := db.cli().CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.Contains(t, string(out), "migration succeeded")
 }
 
 func TestFailedMigrationCanRetry(t *testing.T) {

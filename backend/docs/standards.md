@@ -15,6 +15,8 @@ Use the [backend verification targets](../CLAUDE.md#verification) to check backe
 
 For `library-error-wrap`, the checker tracks identifiers named `err`, ending in `Err`, or ending in `Error`. It follows AST object identity, so nested declarations do not share an origin. Imports from this module and recognized wrapping constructors (`ungerr.Wrap`, `ungerr.Wrapf`, and `fmt.Errorf` with `%w`) are not raw library origins. Context and cause checks still apply to those constructors. Explicit import aliases work; inferred package names use the final import-path segment.
 
+A wrapper reassignment clears a raw origin only at returns within that assignment’s block, including nested blocks. The wrapper must be the last assignment to that variable before the return in AST order. Conditional wrappers do not clear an origin at returns outside their block. A wrapper outside a loop does not clear an origin inside that loop. Functions with `goto` keep raw-origin findings. Each closure inherits enclosing raw origins, but its assignments do not change enclosing checks.
+
 An operation phrase has at least two words and starts with an action from `operationContext` in the checker. It may start with `error`, `failed to`, `failure`, or `could not`. Generic data phrases such as `error retrieving data` fail. Dynamic contexts and constants fail because the checker cannot prove their content. Prefer a literal such as `read reminder` instead of a shared generic constant.
 
 ## What review must still check
@@ -22,7 +24,8 @@ An operation phrase has at least two words and starts with an action from `opera
 The checker checks syntax, not types or full data flow. Review must check these cases:
 
 - Receiver calls, direct returned calls, named returns, `var` declarations, renamed error variables, dot imports, and aliases passed through other variables
-- Reassignments: a direct library origin marks that AST variable throughout its function, even after later assignments
+- Reassignments outside the direct-block wrapper case, including branch joins, loop flow, and assignments in statement initializers or switch/select cases; these can retain findings after wrapping
+- Closure call order and captured-variable changes; the checker checks closure bodies without following calls
 - Whether operation words describe the actual operation, and whether each error argument uses `%w` in a multi-error format
 - Typed error translations and custom wrappers; the checker does not prove their cause retention
 - Error handling inside test files, which only receive the filename check
@@ -33,7 +36,7 @@ The checker checks syntax, not types or full data flow. Review must check these 
 
 `scripts/standards-baseline.json` records existing findings by exact file, line, column, rule, and printed source node. New findings fail. Changed or removed entries fail as stale. Duplicate entries fail. There are no file-wide or directory-wide baseline exceptions.
 
-The baseline has 128 findings: 51 library wrapping, 71 operation context, one lost error cause, and five test filenames. `make standards-report` prints the current findings as JSON without applying the baseline; it is a report, not a passing gate.
+The baseline has 127 findings: 50 library wrapping, 71 operation context, one lost error cause, and five test filenames. `make standards-report` prints the current findings as JSON without applying the baseline; it is a report, not a passing gate.
 
 Repair each category without changing public error status codes:
 

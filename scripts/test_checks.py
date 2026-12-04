@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -290,6 +291,54 @@ time.sleep(60)
         receipt = self.root / ".git/timeout.json"
         result = self.cli("--all", "--check", "backend-format", "--results", str(receipt), timeout=30)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
+        self.assertGreaterEqual(check["seconds"], 20)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "descendant state verification requires Linux /proc")
+    def test_timeout_kills_descendant_after_leader_exits(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        child = """
+import os
+from pathlib import Path
+import signal
+import time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path('.git/descendant.pid').write_text(str(os.getpid()))
+time.sleep(60)
+"""
+        policy["checks"][0]["command"] = [sys.executable, "-c", f"""
+from pathlib import Path
+import subprocess
+import sys
+import time
+subprocess.Popen([sys.executable, '-c', {child!r}],
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+while not Path('.git/descendant.pid').exists():
+    time.sleep(0.01)
+time.sleep(60)
+"""]
+        policy["checks"][0]["timeout"] = 1
+        path.write_text(json.dumps(policy))
+        pidfile = self.root / ".git/descendant.pid"
+        def cleanup():
+            if pidfile.exists():
+                try:
+                    os.kill(int(pidfile.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.addCleanup(cleanup)
+        receipt = self.root / ".git/timeout.json"
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt), timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(pidfile.exists(), "descendant did not start")
+        try:
+            state = Path(f"/proc/{int(pidfile.read_text())}/stat").read_text().split()[2]
+        except FileNotFoundError:
+            state = None
+        self.assertIn(state, (None, "Z", "X"), "descendant still runs after timeout")
         check = json.loads(receipt.read_text())["checks"][0]
         self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
         self.assertGreaterEqual(check["seconds"], 20)

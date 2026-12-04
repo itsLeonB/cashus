@@ -199,7 +199,7 @@ func check(root string) ([]finding, error) {
 					}
 				}
 			case *ast.FuncDecl:
-				checkReturns(node, imports, add)
+				checkReturns(node.Body, imports, add, nil)
 			}
 			return true
 		})
@@ -259,22 +259,44 @@ func mentionsError(args []ast.Expr) bool {
 	return found
 }
 
-func checkReturns(fn *ast.FuncDecl, imports map[string]string, add func(ast.Node, string)) {
-	if fn.Body == nil {
+func checkReturns(body *ast.BlockStmt, imports map[string]string, add func(ast.Node, string), inherited map[*ast.Object]bool) {
+	if body == nil {
 		return
 	}
-	// shortcut: syntax-only origin tracking; add type analysis if receiver/alias flow needs enforcement.
+	// shortcut: prove only direct block reassignments; review other control flow and alias/type flow.
 	origins := map[*ast.Object]bool{}
-	ast.Inspect(fn.Body, func(node ast.Node) bool {
-		if assign, ok := node.(*ast.AssignStmt); ok && len(assign.Rhs) == 1 {
-			if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
-				pkg, function := importedCall(call, imports)
-				wrapped := pkg == "github.com/itsLeonB/ungerr" && (function == "Wrap" || function == "Wrapf") ||
-					pkg == "fmt" && function == "Errorf" && len(call.Args) > 0 && strings.Contains(literal(call.Args[0]), "%w")
-				if pkg != "" && !strings.HasPrefix(pkg, "github.com/itsLeonB/cashback/") && !wrapped {
-					for _, lhs := range assign.Lhs {
-						if ident, ok := lhs.(*ast.Ident); ok && ident.Obj != nil && mentionsError([]ast.Expr{ident}) {
-							origins[ident.Obj] = true
+	for object := range inherited {
+		origins[object] = true
+	}
+	wrapped := map[*ast.AssignStmt]bool{}
+	blocks := map[*ast.AssignStmt]*ast.BlockStmt{}
+	var loops []ast.Node
+	hasGoto := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.BlockStmt:
+			for _, stmt := range node.List {
+				if assign, ok := stmt.(*ast.AssignStmt); ok {
+					blocks[assign] = node
+				}
+			}
+		case *ast.ForStmt, *ast.RangeStmt:
+			loops = append(loops, node)
+		case *ast.BranchStmt:
+			hasGoto = hasGoto || node.Tok == token.GOTO
+		case *ast.AssignStmt:
+			if len(node.Rhs) == 1 {
+				if call, ok := node.Rhs[0].(*ast.CallExpr); ok {
+					pkg, function := importedCall(call, imports)
+					wrapped[node] = pkg == "github.com/itsLeonB/ungerr" && (function == "Wrap" || function == "Wrapf") ||
+						pkg == "fmt" && function == "Errorf" && len(call.Args) > 0 && strings.Contains(literal(call.Args[0]), "%w")
+					if pkg != "" && !strings.HasPrefix(pkg, "github.com/itsLeonB/cashback/") && !wrapped[node] {
+						for _, lhs := range node.Lhs {
+							if ident, ok := lhs.(*ast.Ident); ok && ident.Obj != nil && mentionsError([]ast.Expr{ident}) {
+								origins[ident.Obj] = true
+							}
 						}
 					}
 				}
@@ -282,12 +304,35 @@ func checkReturns(fn *ast.FuncDecl, imports map[string]string, add func(ast.Node
 		}
 		return true
 	})
-	ast.Inspect(fn.Body, func(node ast.Node) bool {
-		if ret, ok := node.(*ast.ReturnStmt); ok {
-			for _, expr := range ret.Results {
+	wrappers := map[*ast.Object]*ast.BlockStmt{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.FuncLit:
+			checkReturns(node.Body, imports, add, origins)
+			return false
+		case *ast.AssignStmt:
+			for _, lhs := range node.Lhs {
+				if ident, ok := lhs.(*ast.Ident); ok && ident.Obj != nil {
+					delete(wrappers, ident.Obj)
+					if wrapped[node] && !hasGoto {
+						wrappers[ident.Obj] = blocks[node]
+					}
+				}
+			}
+		case *ast.ReturnStmt:
+			for _, expr := range node.Results {
 				if ident, ok := expr.(*ast.Ident); ok && origins[ident.Obj] {
-					add(ret, "library-error-wrap")
-					break
+					block := wrappers[ident.Obj]
+					protected := block != nil && block.Pos() < node.Pos() && node.End() < block.End()
+					for _, loop := range loops {
+						if loop.Pos() < node.Pos() && node.End() < loop.End() && (block == nil || block.Pos() < loop.Pos()) {
+							protected = false
+						}
+					}
+					if !protected {
+						add(node, "library-error-wrap")
+						break
+					}
 				}
 			}
 		}

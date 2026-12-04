@@ -43,7 +43,9 @@ if command == "init":
   fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
   time.sleep(0.5); os.close(fd); marker.unlink()
 if command == "show":
- print(json.dumps({"resource_changes":[{"mode":"managed","type":"neon_branch","address":"neon_branch.preview","change":{"actions":["delete"]}}]}))
+ print(os.environ.get("PREVIEW_TEST_PLAN", json.dumps({"resource_changes":[
+  {"mode":"managed","type":"neon_branch","address":"neon_branch.preview","change":{"actions":["delete"]}},
+  {"mode":"managed","type":"terraform_data","address":"terraform_data.database_guard","change":{"actions":["delete"]}}]})))
 if command == "output":
  print(json.dumps({"frontend_url":"https://pr-123.example.test"}))
 if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
@@ -51,6 +53,8 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
  if failure:
   print(os.environ.get("PREVIEW_TEST_STDOUT", ""))
   print(os.environ.get("PREVIEW_TEST_STDERR", "synthetic-provider-secret"), file=sys.stderr)
+  if failure == "signal":
+   os.kill(os.getpid(), 15)
   if failure == "emergency":
    sys.stderr.buffer.write(bytes([255, 10]))
    print(json.dumps({"encryption_version":"v0","encrypted_data":"synthetic-recovery-state"}), file=sys.stderr)
@@ -77,6 +81,27 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
     def test_fake_tofu_uses_the_interpreter_running_the_tests(self):
         with self.cli() as (_, env, _):
             self.assertEqual(Path(env["TOFU"]).read_text().splitlines()[0], "#!" + sys.executable)
+
+    def test_manual_database_destroy_requires_deletion_of_the_closure_guard(self):
+        for kind in ("neon_branch", "neon_endpoint"):
+            for guard_actions in (None, ["no-op"], ["create"], ["delete", "create"], ["delete"]):
+                with self.subTest(kind=kind, guard_actions=guard_actions), self.cli() as (root, env, command):
+                    changes = [{"mode": "managed", "type": kind, "address": kind + ".preview",
+                                "change": {"actions": ["delete"]}}]
+                    if guard_actions is not None:
+                        changes.append({"mode": "managed", "type": "terraform_data", "address": "terraform_data.database_guard",
+                                        "change": {"actions": guard_actions}})
+                    env["PREVIEW_TEST_PLAN"] = json.dumps({"resource_changes": changes})
+                    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=15)
+                    commands = [entry["command"] for entry in self.calls(root)]
+                    if guard_actions == ["delete"]:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("apply", commands)
+                    else:
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn("closure guard", result.stderr)
+                        self.assertIn("docs/deployment/preview-local-access.md#retry-a-partial-cleanup", result.stderr)
+                        self.assertNotIn("apply", commands)
 
     def test_r2_does_not_inherit_an_aws_session_token(self):
         with self.cli() as (root, env, command):
@@ -135,6 +160,15 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
             self.assertNotIn("synthetic-provider-secret", result.stdout + result.stderr)
             self.assertFalse(any(path.is_file() for path in (root / ".preview/pr-123").rglob("*")))
 
+    def test_killed_apply_requires_state_recovery_instead_of_an_ordinary_retry(self):
+        with self.cli() as (root, env, command):
+            env["PREVIEW_TEST_FAILURE"] = "signal"
+            result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("state write outcome is unknown", result.stderr)
+            self.assertIn("Do not retry", result.stderr)
+            self.assertNotIn("synthetic-provider-secret", result.stdout + result.stderr)
+
     def test_checkout_shorthand_cannot_bypass_the_reserved_namespace(self):
         with self.cli() as (root, env, command):
             def git(*args):
@@ -158,11 +192,12 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
             env.update({"TF_CLI_ARGS": "-lock=false", "TF_CLI_ARGS_init": "-input=true",
                         "TF_CLI_ARGS_fmt": "-write=true", "TF_CLI_ARGS_validate": "-json",
                         "TF_CLI_ARGS_test": "-filter=absent", "TF_CLI_ARGS_other": "unexpected"})
-            result = subprocess.run(["make", "-f", str(ROOT / "Makefile"), "test-preview", "TOFU=" + env["TOFU"]],
-                                    cwd=ROOT, env=env, text=True, capture_output=True, timeout=15)
+            result = subprocess.run(["make", "-f", str(ROOT / "Makefile"), "test-preview", "TOFU=" + env["TOFU"],
+                                     "PYTHON=" + sys.executable], cwd=ROOT, env=env, text=True, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             calls = self.calls(root)
-            self.assertEqual([call["command"] for call in calls], ["init", "fmt", "validate", "test"])
+            self.assertEqual([call["command"] for call in calls], ["init", "fmt", "validate", "validate", "validate", "test"])
+            self.assertEqual(len({call["data"] for call in calls}), 1)
             self.assertFalse(any(call["cli_args"] for call in calls))
             self.assertIn("-input=false", calls[0]["args"])
 

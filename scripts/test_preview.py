@@ -90,7 +90,9 @@ if command == "init":
  entry["backend"] = json.loads(pathlib.Path(next(a.split("=",1)[1] for a in args if a.startswith("-backend-config="))).read_text())
 with open(os.environ["PREVIEW_TEST_RECORD"], "a") as f: f.write(json.dumps(entry)+"\\n")
 if command == "show":
- print(json.dumps({"resource_changes": [{"mode":"managed", "type":"neon_branch", "address":"neon_branch.preview", "change":{"actions":["delete"]}}]}))
+ print(json.dumps({"resource_changes": [
+  {"mode":"managed", "type":"neon_branch", "address":"neon_branch.preview", "change":{"actions":["delete"]}},
+  {"mode":"managed", "type":"terraform_data", "address":"terraform_data.database_guard", "change":{"actions":["delete"]}}]}))
 if command == "apply":
  print("synthetic-provider-secret", file=sys.stderr); sys.exit(1)
 ''')

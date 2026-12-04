@@ -1,0 +1,124 @@
+name: PR previews
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, closed]
+  # Retry closed-preview cleanup without provisioning open PRs.
+  schedule:
+    - cron: "23 * * * *"
+  # Manual inspection/recovery and per-PR dispatch from hourly discovery.
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number; leave blank to scan open PRs and retained states
+        type: string
+        default: ""
+      cleanup_only:
+        description: Only remove verified closed PR resources
+        type: boolean
+        default: false
+      dry_run:
+        description: Inspect only; do not mutate infrastructure or comments
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  GITHUB_TOKEN: ${{ github.token }}
+  PREVIEW_CONFIG_JSON: ${{ secrets.PREVIEW_CONFIG_JSON }}
+  DOKPLOY_HOST: ${{ secrets.DOKPLOY_HOST }}
+  DOKPLOY_TOKEN: ${{ secrets.DOKPLOY_TOKEN }}
+  CF_CLIENT_ID: ${{ secrets.CF_CLIENT_ID }}
+  CF_CLIENT_SECRET: ${{ secrets.CF_CLIENT_SECRET }}
+  INFISICAL_TOKEN: ${{ secrets.INFISICAL_TOKEN }}
+  NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+  VERCEL_API_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  CASHUS_PREVIEW_STATE_KEY: ${{ secrets.CASHUS_PREVIEW_STATE_KEY }}
+
+jobs:
+  discover:
+    name: Preview Environment Provisioning - Discover
+    if: >-
+      github.repository == 'itsLeonB/cashus' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr == ''))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: ./.github/actions/setup-preview
+      - name: Dispatch one current-state reconciliation per PR
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          CLEANUP_ONLY: ${{ github.event_name == 'schedule' || inputs.cleanup_only }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          if [ "$CLEANUP_ONLY" = true ]; then args+=(--cleanup-only); fi
+          /usr/bin/python3 scripts/preview_pr.py discover \
+            --config infra/preview/config.local.json --dispatch "${args[@]}"
+
+  validate-pr:
+    name: Preview Environment Provisioning - Validate PR
+    if: >-
+      github.repository == 'itsLeonB/cashus' &&
+      (github.event_name == 'pull_request_target' ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr != ''))
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Validate PR identity before selecting its concurrency group
+        id: pr
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          number=$(/usr/bin/python3 scripts/preview_pr.py validate-pr --pr "$PR_NUMBER")
+          printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
+
+  reconcile:
+    name: Preview Environment Provisioning - Reconcile
+    needs: validate-pr
+    if: >-
+      github.repository == 'itsLeonB/cashus' &&
+      (github.event_name == 'pull_request_target' ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr != ''))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: preview-${{ github.repository_id }}-${{ needs.validate-pr.outputs.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: ./.github/actions/setup-preview
+      - name: Reconcile current PR status using trusted config
+        env:
+          PR_NUMBER: ${{ needs.validate-pr.outputs.number }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          CLEANUP_ONLY: ${{ inputs.cleanup_only }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          if [ "$CLEANUP_ONLY" = true ]; then args+=(--cleanup-only); fi
+          /usr/bin/python3 scripts/preview_pr.py reconcile \
+            --config infra/preview/config.local.json --pr "$PR_NUMBER" "${args[@]}"

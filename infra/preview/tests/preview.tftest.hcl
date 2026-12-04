@@ -48,6 +48,10 @@ variables {
 run "merge_and_domains" {
   command = plan
   assert {
+    condition     = terraform_data.database_guard.input.pr == 35 && terraform_data.access_guard.input.pr == 35 && length(terraform_data.access_guard.input.apps) == 3
+    error_message = "State must retain PR identity and all backend stop targets before database deletion."
+  }
+  assert {
     condition     = neon_endpoint.preview.autoscaling_limit_max_cu == 2
     error_message = "Keep the provider-reported compute ceiling instead of forcing an account-specific resize."
   }

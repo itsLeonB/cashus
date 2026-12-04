@@ -438,38 +438,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertIn(f"/v{version}/tofu_{version}_linux_amd64.zip", setup)
         policy = json.loads((SOURCE / "scripts/checks.json").read_text())
         scripts = next(c for c in policy["checks"] if c["id"] == "scripts-tests")
-        self.assertEqual(scripts["command"], ["sh", "scripts/test-scripts-offline.sh"])
-
-
-class OfflineNetworkingTest(unittest.TestCase):
-    @unittest.skipUnless(os.environ.get("CASHUS_OFFLINE_TESTS") == "1", "requires the offline network namespace")
-    def test_external_fetch_fails_but_loopback_http_works(self):
-        import http.server
-        import socket
-        import threading
-        import urllib.error
-        import urllib.request
-        self.assertEqual({name for _, name in socket.if_nameindex()}, {"lo"})
-        # Disable proxies so the proof checks the namespace, not a proxy configuration.
-        client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with self.assertRaises(urllib.error.URLError):
-            client.open("http://198.51.100.1/offline-proof", timeout=1)
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"loopback-ok")
-            def log_message(self, *_args):
-                pass
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            thread = threading.Thread(target=server.serve_forever)
-            thread.start()
-            try:
-                with client.open(f"http://127.0.0.1:{server.server_port}/", timeout=2) as response:
-                    self.assertEqual(response.read(), b"loopback-ok")
-            finally:
-                server.shutdown()
-                thread.join(timeout=3)
+        self.assertEqual(scripts["command"], ["make", "test-scripts"])
 
 
 if __name__ == "__main__":

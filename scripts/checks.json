@@ -25,7 +25,7 @@
     {"id": "frontend-openapi", "scope": "frontend", "phase": "full", "command": ["bun", "run", "codegen:api:check"], "cwd": "frontend", "timeout": 180},
     {"id": "scripts-syntax", "scope": "scripts", "phase": "quick", "command": ["scripts/python.sh", "-c", "import ast,pathlib; [(ast.parse(p.read_text(),filename=str(p))) for p in pathlib.Path('scripts').glob('*.py')]"], "timeout": 30},
     {"id": "preview-format", "scope": "preview", "phase": "quick", "command": ["tofu", "-chdir=infra/preview", "fmt", "-recursive", "-check"], "timeout": 30},
-    {"id": "scripts-tests", "scope": "scripts", "phase": "full", "command": ["sh", "scripts/test-scripts-offline.sh"], "timeout": 900},
+    {"id": "scripts-tests", "scope": "scripts", "phase": "full", "command": ["make", "test-scripts"], "timeout": 900},
     {"id": "preview-tests", "scope": "preview", "phase": "full", "command": ["make", "test-preview"], "timeout": 900}
   ]
 }

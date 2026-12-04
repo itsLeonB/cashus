@@ -9,7 +9,7 @@ outputs:
     description: Frontend checks selected
   scripts:
     value: ${{ steps.plan.outputs.scripts }}
-    description: Offline script checks selected
+    description: Script checks selected
   preview:
     value: ${{ steps.plan.outputs.preview }}
     description: Preview validation selected

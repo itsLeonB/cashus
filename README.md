@@ -27,7 +27,7 @@ Run `make setup-python` while online before checks. It installs uv from `.uv-ver
 
 Use `scripts/python.sh scripts/your_script.py` for root Python scripts. Make, Git hooks, CI, child checks, and preview lifecycle hooks use this selector. It rejects other uv versions and never downloads Python or packages during normal commands. Missing tools fail with a setup command; host Python and `PYTHON` overrides cannot change the runtime. Standard-library scripts need no virtual environment or package install.
 
-Other checks need the Go version from `backend/go.mod`, Bun, installed frontend dependencies, and Docker. Install `golangci-lint`, `gosec`, and OpenTofu at the version in `infra/preview/versions.tf`. Script tests also need OpenSSL, `ip`, `unshare`, and password-free `sudo` for a network namespace. CI installs tools before tests; tests cannot install missing tools.
+Other checks need the Go version from `backend/go.mod`, Bun, installed frontend dependencies, and Docker. Install `golangci-lint`, `gosec`, and OpenTofu at the version in `infra/preview/versions.tf`. Script tests also need OpenSSL; they do not need sudo. CI installs tools before tests; tests cannot install missing tools.
 
 For example, run the full plan and save its results:
 
@@ -42,14 +42,14 @@ Local checks compare against the merge-base with `origin/main` and include stage
 | --- | --- |
 | `backend/**` | Backend; `backend/openapi.json` also selects frontend |
 | `frontend/**` | Frontend |
-| Root scripts or `infra/preview/**` | Offline scripts and preview validation |
+| Root scripts or `infra/preview/**` | Script tests and preview validation |
 | Root Makefile, shared check plan/hooks, or unknown shared configuration | All scopes |
 | Component CI or setup action | Its component plus script contract tests |
 | Documentation only | No application builds or tests |
 
-The three existing CI workflows use this plan without separate path filters. Image scans and CodeQL remain CI-only checks. Full checks include migration CLI tests and disposable database integration tests. Preview validation keeps provider installation, schema checks, and mock plans outside the offline script phase; neither phase uses live cloud credentials or a cloud backend.
+The three existing CI workflows use this plan without separate path filters. Image scans and CodeQL remain CI-only checks. Full checks include migration CLI tests and disposable database integration tests. Preview validation keeps provider installation, schema checks, and mock plans outside the script test phase; neither phase uses live cloud credentials or a cloud backend.
 
-The offline script command creates a network namespace with only loopback enabled. Fake HTTP/TLS servers work; external requests and child-process downloads fail. Run `make test-scripts` for the same suite without network isolation when diagnosing a local failure. `make test-preview` installs pinned providers and runs the separate preview checks.
+The shared plan runs `make test-scripts` directly, without network isolation or sudo. Tests use fake services, but the runner does not block external requests. `make test-preview` installs pinned providers and runs the separate preview checks.
 
 Successful and skipped checks stay silent. Failed checks print their output, command, and exit code. The JSON receipt records `passed`, `failed`, and `skipped` for every check. A failed or timed-out check returns a nonzero exit; later checks still run. The runner never rewrites source files or suppresses security failures. Existing leaf commands (`make lint`, `make test`, and build targets) remain available, but do not select checks by changed paths.
 

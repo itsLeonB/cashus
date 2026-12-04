@@ -140,7 +140,7 @@ gh workflow run preview.yml --repo github.com/itsLeonB/cashus --ref main \
 - Reopen: inspect remaining resources before recovery; no atomic transaction across GitHub and providers
 - Actual DB/NATS isolation, TLS/auth, alias ownership, lock contention and failure recovery: verify on disposable previews
 
-## Run offline checks
+## Run local checks
 
 ```sh
 make test-scripts

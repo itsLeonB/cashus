@@ -6,16 +6,7 @@ runs:
     - uses: ./.github/actions/setup-python
     - name: Install OpenTofu 1.12.12
       shell: bash
-      run: |
-        set -euo pipefail
-        directory=$(mktemp -d)
-        trap 'rm -rf "$directory"' EXIT
-        curl --fail --silent --show-error --location --proto '=https' \
-          https://github.com/opentofu/opentofu/releases/download/v1.12.12/tofu_1.12.12_linux_amd64.zip \
-          --output "$directory/tofu.zip"
-        echo "723df4d3044ca2e1fd8469d715a24869889c53e7f45458b1f2ea2e40e344789d  $directory/tofu.zip" | sha256sum --check --status
-        mkdir -p .tools/bin
-        unzip -oq "$directory/tofu.zip" tofu -d .tools/bin
+      run: make setup-preview-tools
     - name: Write trusted public inputs
       if: env.PREVIEW_CONFIG_JSON != ''
       shell: sh scripts/python.sh {0}

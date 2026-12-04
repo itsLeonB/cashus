@@ -74,6 +74,8 @@ migrate:
 build-migrate:
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-w -s' -o bin/migrate ./cmd/migrate
 
+GOLANGCI_LINT := $(abspath ../.tools/bin/golangci-lint)
+
 TEST_TIMEOUT ?= 10m
 TEST_PACKAGES := ./internal/... ./cmd/standards
 
@@ -83,7 +85,7 @@ test-migrate: build-migrate
 
 format-check:
 	@set -eu; report=$$(mktemp); trap 'rm -f "$$report"' EXIT HUP INT TERM; \
-	status=0; golangci-lint fmt --diff > "$$report" || status=$$?; \
+	status=0; "$(GOLANGCI_LINT)" fmt --diff > "$$report" || status=$$?; \
 	cat "$$report"; \
 	test "$$status" -eq 0 && test ! -s "$$report"
 
@@ -101,7 +103,7 @@ wire:
 
 lint:
 	go vet ./...
-	golangci-lint run ./...
+	"$(GOLANGCI_LINT)" run ./...
 
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...

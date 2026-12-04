@@ -90,6 +90,7 @@ class CheckPlanTest(unittest.TestCase):
         for path, expected in (
             ("Makefile", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/checks.json", {"backend", "frontend", "scripts", "preview"}),
+            (".github/actions/setup-python/action.yml", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/preview.py", {"scripts", "preview"}),
             ("infra/preview/versions.tf", {"scripts", "preview"}),
             ("frontend/tsconfig.app.json", {"frontend"}),

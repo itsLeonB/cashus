@@ -19,16 +19,16 @@ setup-python:
 	@scripts/python.sh --setup
 
 check-python:
-	@$(PYTHON) -c 'import ssl,sys; ssl.create_default_context(); print(sys.version); print(ssl.OPENSSL_VERSION)'
+	@"$(PYTHON)" -c 'import ssl,sys; ssl.create_default_context(); print(sys.version); print(ssl.OPENSSL_VERSION)'
 
 check:
-	$(PYTHON) scripts/checks.py $(CHECK_ARGS)
+	"$(PYTHON)" scripts/checks.py $(CHECK_ARGS)
 
 check-quick:
-	$(PYTHON) scripts/checks.py --phase quick $(CHECK_ARGS)
+	"$(PYTHON)" scripts/checks.py --phase quick $(CHECK_ARGS)
 
 check-plan:
-	$(PYTHON) scripts/checks.py --plan $(CHECK_ARGS)
+	"$(PYTHON)" scripts/checks.py --plan $(CHECK_ARGS)
 
 install-git-hooks: install-pre-commit-hook install-pre-push-hook
 
@@ -73,7 +73,7 @@ test-frontend:
 	cd frontend && bun test
 
 test-scripts:
-	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
+	PYTHONDONTWRITEBYTECODE=1 "$(PYTHON)" -m unittest discover -s scripts -p 'test_*.py'
 
 unexport $(filter TF_CLI_ARGS TF_CLI_ARGS_%,$(.VARIABLES))
 
@@ -81,11 +81,11 @@ test-preview:
 	@set -eu; data=$$(mktemp -d); trap 'rm -rf "$$data"' EXIT; \
 	export TF_DATA_DIR="$$data"; \
 	export TF_ENCRYPTION='key_provider "pbkdf2" "preview" { passphrase = "offline-test-key-not-for-real-state-12345" }'; \
-	$(TOFU) -chdir=infra/preview init -backend=false -input=false -lockfile=readonly; \
-	$(TOFU) -chdir=infra/preview fmt -recursive -check; \
-	$(TOFU) -chdir=infra/preview validate; \
-	$(PYTHON) scripts/check_preview_guard_schema.py "$(TOFU)"; \
-	$(TOFU) -chdir=infra/preview test
+	"$(TOFU)" -chdir=infra/preview init -backend=false -input=false -lockfile=readonly; \
+	"$(TOFU)" -chdir=infra/preview fmt -recursive -check; \
+	"$(TOFU)" -chdir=infra/preview validate; \
+	"$(PYTHON)" scripts/check_preview_guard_schema.py "$(TOFU)"; \
+	"$(TOFU)" -chdir=infra/preview test
 
 vulncheck: vulncheck-backend
 

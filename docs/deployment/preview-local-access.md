@@ -7,7 +7,7 @@
 ## Prepare local access
 
 1. Use trusted infrastructure code; never execute unreviewed PR scripts with management credentials.
-2. Run `make setup-python` online; install curl, Git and OpenTofu 1.12.12; verify the OpenTofu release checksum.
+2. Run `make setup-python` online; install curl and Git. Install OpenTofu 1.12.12 at `.tools/bin/tofu`; verify its release checksum.
 3. Obtain the existing public preview config; save it as ignored `infra/preview/config.local.json` without overwriting working settings.
 4. Export the credentials below; reuse the existing backend and state-encryption key.
 5. Keep a recovery copy of that key outside the app secret scope; never replace it to retry.
@@ -16,7 +16,7 @@
 - Provider pins: [versions](../../infra/preview/versions.tf), [checksums](../../infra/preview/.terraform.lock.hcl)
 - Existing runtime secrets: preview Infisical scope; discovery reads names only, Dokploy resolves references
 - Python setup and pins: [root tooling](../../README.md#root-level-tooling); `/usr/bin/openssl` for HTTPS tests
-- Set `TOFU` if the pinned binary is outside `PATH`; unset `TF_LOG*`
+- For any other OpenTofu location, export `TOFU` with its absolute path; unset `TF_LOG*`
 
 | Service | Environment variables |
 | --- | --- |

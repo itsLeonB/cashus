@@ -96,6 +96,59 @@ class PythonToolingTest(unittest.TestCase):
         self.assertIn("3.12.13", result.stdout)
         self.assertIn("OpenSSL", result.stdout)
 
+    def test_active_virtual_environment_does_not_change_the_selected_runtime(self):
+        venv = self.root / "active-venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        result = subprocess.run(
+            [str(ROOT / "scripts/python.sh"), "-c",
+             "import json,sys; print(json.dumps([sys.prefix, sys.base_prefix]))"],
+            cwd=self.root, env={**os.environ, "VIRTUAL_ENV": str(venv),
+                               "PATH": str(venv / "bin") + os.pathsep + os.environ["PATH"]},
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        prefix, base_prefix = json.loads(result.stdout)
+        self.assertEqual(prefix, base_prefix)
+        self.assertNotEqual(prefix, str(venv))
+
+    def test_interpreter_outside_managed_directory_is_rejected(self):
+        uv = self.bin / "uv"
+        uv.write_text(f'''#!/bin/sh
+case "$*" in
+    --version) printf 'uv %s\\n' '{(ROOT / ".uv-version").read_text().strip()}' ;;
+    *"python find"*) printf '%s\\n' '{sys.executable}' ;;
+    *"python dir"*) printf '%s\\n' '{self.root}' ;;
+esac
+''')
+        uv.chmod(0o755)
+        result = self.run_python()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("outside the uv-managed installation", result.stderr)
+        self.assertNotIn("ran Python", result.stdout)
+
+    def test_make_python_recipes_work_in_a_checkout_with_spaces(self):
+        checkout = self.root / "checkout with spaces"
+        scripts = checkout / "scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy(ROOT / "Makefile", checkout / "Makefile")
+        shutil.copy(ROOT / "scripts/python.sh", scripts / "python.sh")
+        for name in (".uv-version", ".python-version"):
+            shutil.copy(ROOT / name, checkout / name)
+        (checkout / ".tools").symlink_to(ROOT / ".tools", target_is_directory=True)
+        (scripts / "checks.py").write_text("print('check command ran')\n")
+        (scripts / "test_runtime.py").write_text(
+            "import sys, unittest\nclass RuntimeTest(unittest.TestCase):\n"
+            "    def test_runtime(self):\n        self.assertEqual(sys.version_info[:3], (3, 12, 13))\n")
+        (scripts / "check_preview_guard_schema.py").write_text(
+            "import sys; assert sys.version_info[:3] == (3, 12, 13)\n")
+        tofu = checkout / "fake tofu"
+        tofu.write_text("#!/bin/sh\nexit 0\n")
+        tofu.chmod(0o755)
+        for target in ("check-python", "check", "check-quick", "check-plan", "test-scripts", "test-preview"):
+            with self.subTest(target=target):
+                result = subprocess.run(["make", target, f"TOFU={tofu}"], cwd=checkout,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_conflicting_host_python_cannot_change_the_selected_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / "python3"

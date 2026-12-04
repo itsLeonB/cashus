@@ -32,8 +32,14 @@ if [ "${1:-}" = --setup ]; then
 fi
 
 python=$("$uv" python find --no-config --no-project --offline \
-    --managed-python --no-python-downloads "$python_version") || {
+    --system --managed-python --no-python-downloads --resolve-links "$python_version") || {
     echo "Python $python_version is missing; run make setup-python while online." >&2
     exit 1
 }
+managed_dir=$("$uv" python dir --no-config)
+managed_dir=$(CDPATH= cd -- "$managed_dir" && pwd -P)
+case "$python" in
+    "$managed_dir"/*) ;;
+    *) echo "Selected Python is outside the uv-managed installation; run make setup-python." >&2; exit 1 ;;
+esac
 exec "$python" "$@"

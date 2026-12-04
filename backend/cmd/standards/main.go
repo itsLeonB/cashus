@@ -268,8 +268,10 @@ func checkReturns(fn *ast.FuncDecl, imports map[string]string, add func(ast.Node
 	ast.Inspect(fn.Body, func(node ast.Node) bool {
 		if assign, ok := node.(*ast.AssignStmt); ok && len(assign.Rhs) == 1 {
 			if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
-				pkg, _ := importedCall(call, imports)
-				if pkg != "" && !strings.HasPrefix(pkg, "github.com/itsLeonB/cashback/") {
+				pkg, function := importedCall(call, imports)
+				wrapped := pkg == "github.com/itsLeonB/ungerr" && (function == "Wrap" || function == "Wrapf") ||
+					pkg == "fmt" && function == "Errorf" && len(call.Args) > 0 && strings.Contains(literal(call.Args[0]), "%w")
+				if pkg != "" && !strings.HasPrefix(pkg, "github.com/itsLeonB/cashback/") && !wrapped {
 					for _, lhs := range assign.Lhs {
 						if ident, ok := lhs.(*ast.Ident); ok && ident.Obj != nil && mentionsError([]ast.Expr{ident}) {
 							origins[ident.Obj] = true

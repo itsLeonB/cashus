@@ -40,10 +40,10 @@ class CheckPlanTest(unittest.TestCase):
         self.git("add", path)
         self.git("commit", "-qm", "fixture")
 
-    def cli(self, *args, input=None, env=None):
+    def cli(self, *args, input=None, env=None, timeout=15):
         return subprocess.run([sys.executable, "scripts/checks.py", *args], cwd=self.root,
                               env={**os.environ, **(env or {})},
-                              input=input, text=True, capture_output=True, timeout=15)
+                              input=input, text=True, capture_output=True, timeout=timeout)
 
     def plan(self, *args):
         result = self.cli("--plan", *args)
@@ -66,8 +66,20 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual(self.selected_scopes(plan), {"backend", "frontend"})
         selected = {c["id"] for c in plan["checks"] if c["selected"]}
         self.assertIn("backend-tests", selected)
-        self.assertIn("frontend-types", selected)
-        self.assertIn("frontend-browser", selected)
+        self.assertIn("frontend-lint", selected)
+        self.assertIn("frontend-tests", selected)
+
+    def test_frontend_plan_only_invokes_defined_package_scripts(self):
+        package = json.loads((SOURCE / "frontend/package.json").read_text())
+        plan = self.plan("--all", "--scope", "frontend")
+        for check in plan["checks"]:
+            if not check["selected"] or check["command"][:2] != ["bun", "run"]:
+                continue
+            command = check["command"][2]
+            with self.subTest(check=check["id"]):
+                self.assertTrue(command in package["scripts"] or
+                                (SOURCE / "frontend" / command).is_file(),
+                                f"undefined frontend command: {command}")
 
     def test_shared_configuration_and_root_tools_select_intended_scopes(self):
         for path, expected in (
@@ -226,6 +238,77 @@ class CheckPlanTest(unittest.TestCase):
         self.assertIn("FAILED backend-format", result.stdout)
         self.assertIn("FAILED backend-standards", result.stdout)
 
+    def test_timeout_allows_cleanup_and_still_reports_failure(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c", """
+import signal
+import sys
+import time
+from pathlib import Path
+def cleanup(*_args):
+    time.sleep(0.1)
+    Path('.git/cleaned').write_text('done')
+    sys.exit(0)
+signal.signal(signal.SIGTERM, cleanup)
+time.sleep(60)
+"""]
+        policy["checks"][0]["timeout"] = 0.5
+        path.write_text(json.dumps(policy))
+        receipt = self.root / ".git/timeout.json"
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue((self.root / ".git/cleaned").exists(), "check cleanup did not run")
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
+
+    def test_timeout_kills_a_check_that_ignores_termination(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"]
+        policy["checks"][0]["timeout"] = 0.5
+        path.write_text(json.dumps(policy))
+        receipt = self.root / ".git/timeout.json"
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt), timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
+        self.assertGreaterEqual(check["seconds"], 20)
+
+    def test_prepush_rejects_changes_during_initial_fingerprint(self):
+        self.fake_commands()
+        self.commit("backend/model.go", "committed")
+        head = self.git("rev-parse", "HEAD").strip()
+        marker = self.root / ".git/change-during-fingerprint"
+        marker.touch()
+        directory = self.root / ".git/fake-bin"
+        directory.mkdir()
+        real_git = shutil.which("git")
+        wrapper = directory / "git"
+        wrapper.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import sys
+marker = Path('.git/change-during-fingerprint')
+if sys.argv[1:2] == ['ls-files'] and marker.exists():
+    Path('backend/model.go').write_text('changed during fingerprint')
+    marker.unlink()
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+""")
+        wrapper.chmod(0o755)
+        result = self.cli("--pre-push", "--phase", "quick",
+                          input=f"refs/heads/test {head} refs/heads/test {self.base}\n",
+                          env={"PATH": str(directory) + os.pathsep + os.environ["PATH"]})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pre-push requires a clean worktree", result.stderr)
+        self.assertNotIn("RUN ", result.stdout)
+        # Local runs still allow the same dirty worktree.
+        local = self.cli("--all", "--phase", "quick")
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+
     def test_changed_inputs_invalidate_a_receipt(self):
         self.fake_commands()
         path = self.root / "scripts/checks.json"
@@ -264,10 +347,11 @@ class OfflineNetworkingTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("CASHUS_OFFLINE_TESTS") == "1", "requires the offline network namespace")
     def test_external_fetch_fails_but_loopback_http_works(self):
         import http.server
+        import socket
         import threading
         import urllib.error
         import urllib.request
-        self.assertEqual({p.name for p in Path("/sys/class/net").iterdir()}, {"lo"})
+        self.assertEqual({name for _, name in socket.if_nameindex()}, {"lo"})
         # Disable proxies so the proof checks the namespace, not a proxy configuration.
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with self.assertRaises(urllib.error.URLError):

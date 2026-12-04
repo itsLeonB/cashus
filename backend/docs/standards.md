@@ -13,7 +13,7 @@ Use the [backend verification targets](../CLAUDE.md#verification) to check backe
 | `error-context` | An `ungerr.Wrap`/`Wrapf` context is not a literal operation phrase; also checks `fmt.Errorf` calls that refer to an error and use `%w` |
 | `error-chain` | `fmt.Errorf` refers to an error without `%w`, or `ungerr.Unknown`/`Unknownf` refers to an error instead of wrapping it |
 
-For `library-error-wrap`, the checker tracks identifiers named `err`, ending in `Err`, or ending in `Error`. It follows AST object identity, so nested declarations do not share an origin. Imports from this module are not library origins. Explicit import aliases work; inferred package names use the final import-path segment.
+For `library-error-wrap`, the checker tracks identifiers named `err`, ending in `Err`, or ending in `Error`. It follows AST object identity, so nested declarations do not share an origin. Imports from this module and recognized wrapping constructors (`ungerr.Wrap`, `ungerr.Wrapf`, and `fmt.Errorf` with `%w`) are not raw library origins. Context and cause checks still apply to those constructors. Explicit import aliases work; inferred package names use the final import-path segment.
 
 An operation phrase has at least two words and starts with an action from `operationContext` in the checker. It may start with `error`, `failed to`, `failure`, or `could not`. Generic data phrases such as `error retrieving data` fail. Dynamic contexts and constants fail because the checker cannot prove their content. Prefer a literal such as `read reminder` instead of a shared generic constant.
 
@@ -33,7 +33,7 @@ The checker checks syntax, not types or full data flow. Review must check these 
 
 `scripts/standards-baseline.json` records existing findings by exact file, line, column, rule, and printed source node. New findings fail. Changed or removed entries fail as stale. Duplicate entries fail. There are no file-wide or directory-wide baseline exceptions.
 
-The starting baseline has 129 findings: 52 library wrapping, 71 operation context, one lost error cause, and five test filenames. `make standards-report` prints the current findings as JSON without applying the baseline; it is a report, not a passing gate.
+The baseline has 128 findings: 51 library wrapping, 71 operation context, one lost error cause, and five test filenames. `make standards-report` prints the current findings as JSON without applying the baseline; it is a report, not a passing gate.
 
 Repair each category without changing public error status codes:
 

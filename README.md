@@ -55,7 +55,7 @@ Pass reviewers the receipt from `--results`, its exact commit SHA, and the comma
 
 ### Frontend command dependency
 
-[CASH-41](https://youtrack.rleonb.com/issue/CASH-41) owns `bun run typecheck`, `bun run lint:browser`, and `bun run test:browser`. The shared plan calls these commands now, without adding another browser-test system. Until CASH-41 adds them, these checks fail explicitly. The browser command must fail if its matching Playwright Chromium browser is missing. CI installs that browser once the package is present.
+[CASH-41](https://youtrack.rleonb.com/issue/CASH-41) owns `bun run typecheck`, `bun run lint:browser`, and `bun run test:browser`. Add those commands to the shared plan when CASH-41 defines them. Until then, the plan keeps the existing frontend lint, Bun tests, build, and quality checks; it does not invoke undefined scripts or install another browser-test system.
 
 `make install-language-servers` installs the Go and TypeScript language servers used by Serena MCP.
 

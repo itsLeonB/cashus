@@ -2,6 +2,7 @@
 """One changed-path policy for local checks, Git hooks, and CI."""
 
 import argparse
+from contextlib import suppress
 import fnmatch
 import hashlib
 import json
@@ -124,8 +125,14 @@ def run_check(check):
         try:
             code = process.wait(timeout=check["timeout"])
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=20)  # Allow the disposable DB cleanup trap up to 15 seconds.
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
             return "failed", 124, round(time.monotonic() - started, 2)
     except OSError as error:
         print(f"{check['id']}: {error}", file=sys.stderr)
@@ -180,6 +187,8 @@ def main():
         if args.staged and paths & names("diff", "--name-only", "-z"):
             raise ValueError("staged files have unstaged edits; stage or stash those edits before checking")
         before = fingerprint()
+        if args.pre_push and git("status", "--porcelain"):
+            raise ValueError("pre-push requires a clean worktree so checks match the pushed commit")
         receipt = {"sha": plan["sha"], "input_sha256": before, "phase": args.phase,
                    "invocation": sys.argv[1:], "paths": plan["paths"], "checks": []}
         failed = False

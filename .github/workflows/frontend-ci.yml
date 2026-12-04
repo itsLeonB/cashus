@@ -38,13 +38,6 @@ jobs:
       - uses: ./.github/actions/setup-bun
         with:
           working-directory: frontend
-      - name: Install the CASH-41 browser when its package is present
-        run: |
-          if [ -x frontend/node_modules/.bin/playwright ]; then
-            cd frontend && bunx --no-install playwright install --with-deps chromium
-          else
-            echo '::warning::CASH-41 Playwright package is absent; the shared browser check will fail.'
-          fi
       - name: Run shared frontend checks
         run: /usr/bin/python3 scripts/checks.py --ci --scope frontend --results .check-results/frontend.json
       - name: Upload verification receipt and browser evidence

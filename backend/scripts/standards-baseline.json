@@ -889,13 +889,6 @@
     "source": "ungerr.Wrap(e, \"error pinging SQL DB\")"
   },
   {
-    "file": "internal/provider/datasource/sql_data_source.go",
-    "line": 56,
-    "column": 3,
-    "rule": "library-error-wrap",
-    "source": "return nil, nil, err"
-  },
-  {
     "file": "internal/provider/service_provider.go",
     "line": 153,
     "column": 17,

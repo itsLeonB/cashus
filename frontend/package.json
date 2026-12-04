@@ -9,6 +9,7 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "oxlint",
+    "check:unused": "knip --production --include files,exports --no-exit-code",
     "preview": "vite preview",
     "codegen:api": "bun scripts/codegen-api.ts generate",
     "codegen:api:check": "bun scripts/codegen-api.ts check"
@@ -56,6 +57,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react-swc": "^3.11.0",
+    "knip": "6.51.1",
     "openapi-typescript": "^7.13.0",
     "oxlint": "^1.80.0",
     "rollup-plugin-visualizer": "^6.0.5",

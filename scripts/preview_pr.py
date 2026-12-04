@@ -388,6 +388,9 @@ class Infrastructure:
         self.wait_for_builds(owned_resources(self.inspect(), self.config, self.number), guard)
 
     def backend_failed(self, resources):
+        nats_start = resources.get("terraform_data.nats_start")
+        startup_pending = "dokploy_application.nats" in resources and (
+            "dokploy_mount.nats" not in resources or not nats_start or nats_start.get("tainted") is True)
         retry = False
         for resource in resources.values():
             if resource["type"] == "dokploy_application":
@@ -398,7 +401,7 @@ class Infrastructure:
                 if app.get("applicationId") != resource["values"]["id"]:
                     raise PreviewError("Retry target does not match owned application state.")
                 if resource["address"] == "dokploy_application.nats":
-                    if app.get("applicationStatus") in ("error", "idle"):
+                    if app.get("applicationStatus") in ("error", "idle") and not startup_pending:
                         raise PreviewError("NATS requires operator recovery; workload retries cannot restart it.")
                     continue
                 if app.get("applicationStatus") in ("error", "idle"):
@@ -408,7 +411,7 @@ class Infrastructure:
                     retry |= runtime_state(app, self.endpoint, self.key) == "failed"
                 except (PreviewError, preview.ProbeError, KeyError, TypeError, ValueError):
                     pass
-        return retry
+        return retry and not startup_pending
 
     def wait_for_builds(self, resources, guard):
         deadline = time.monotonic() + 600
@@ -557,6 +560,8 @@ def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
     for _ in range(5):
         current = github.current(number)
         if cleanup_only and current.action != "destroy":
+            if started:
+                github.comment(number, "Cleanup stopped: PR is no longer closed. Existing state retained.")
             return
         if dry_run:
             state = infra.inspect()
@@ -595,7 +600,7 @@ def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
         except preview.StateRecoveryError:
             github.comment(number, RECOVERY_MARKER + "\nPreview incomplete: state recovery required. Do not retry apply or cleanup until you recover and verify the existing encrypted state.")
             raise
-        except (PreviewError, OSError, ValueError, TypeError, KeyError, AttributeError):
+        except (PreviewError, preview.ProbeError, OSError, ValueError, TypeError, KeyError, AttributeError):
             # Re-check before reporting a failed older release over a newer PR state.
             if github.current(number) != current:
                 continue
@@ -631,13 +636,24 @@ def discover(github, config, dispatch=False, dry_run=False, cleanup_only=False):
             if len(pulls) < 100:
                 break
             page += 1
+    unverified = []
     if cleanup_only:
-        numbers = {number for number in numbers if github.current(number, cleanup_only=True).action == "destroy"}
+        closed = set()
+        for number in sorted(numbers):
+            try:
+                if github.current(number, cleanup_only=True).action == "destroy":
+                    closed.add(number)
+            except (PreviewError, preview.ProbeError, OSError, ValueError, TypeError, KeyError, AttributeError):
+                unverified.append(number)
+                print(f"PR {number}: status unverified; cleanup dispatch skipped.", file=sys.stderr)
+        numbers = closed
     for number in sorted(numbers):
         if dispatch and not dry_run:
             github.api("/actions/workflows/preview.yml/dispatches", "POST", {
                 "ref": "main", "inputs": {"pr": str(number), "dry_run": "false", "cleanup_only": str(cleanup_only).lower()}})
-    print(json.dumps({"prs": sorted(numbers), "dry_run": dry_run}))
+    print(json.dumps({"prs": sorted(numbers), "dry_run": dry_run, "unverified_prs": unverified}))
+    if unverified:
+        raise PreviewError("Some PR statuses could not be verified; those PRs were not dispatched.")
 
 
 def canonical_pr(value):

@@ -51,6 +51,8 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
  if failure:
   print(os.environ.get("PREVIEW_TEST_STDOUT", ""))
   print(os.environ.get("PREVIEW_TEST_STDERR", "synthetic-provider-secret"), file=sys.stderr)
+  if failure == "signal":
+   os.kill(os.getpid(), 15)
   if failure == "emergency":
    sys.stderr.buffer.write(bytes([255, 10]))
    print(json.dumps({"encryption_version":"v0","encrypted_data":"synthetic-recovery-state"}), file=sys.stderr)
@@ -134,6 +136,15 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
             self.assertIn("raw output withheld", result.stderr)
             self.assertNotIn("synthetic-provider-secret", result.stdout + result.stderr)
             self.assertFalse(any(path.is_file() for path in (root / ".preview/pr-123").rglob("*")))
+
+    def test_killed_apply_requires_state_recovery_instead_of_an_ordinary_retry(self):
+        with self.cli() as (root, env, command):
+            env["PREVIEW_TEST_FAILURE"] = "signal"
+            result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("state write outcome is unknown", result.stderr)
+            self.assertIn("Do not retry", result.stderr)
+            self.assertNotIn("synthetic-provider-secret", result.stdout + result.stderr)
 
     def test_checkout_shorthand_cannot_bypass_the_reserved_namespace(self):
         with self.cli() as (root, env, command):

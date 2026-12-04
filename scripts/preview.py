@@ -473,6 +473,8 @@ def run_tofu(binary, module, arguments, env, recovery_dir=None):
             except OSError:
                 raise StateRecoveryError("State persistence failed and recovery output could not be saved. Do not retry; remote state may be incomplete.") from None
             raise StateRecoveryError(f"State persistence failed. Private recovery output: {recovery.name}. Do not retry until state recovery is complete.")
+        if arguments[0] == "apply" and result.returncode < 0:
+            raise StateRecoveryError("OpenTofu apply was killed; state write outcome is unknown. Do not retry until state recovery is complete.")
         safe_details = " Safe diagnostics: " + "; ".join(metadata) + "." if metadata else ""
         raise PreviewError(f"OpenTofu {arguments[0]} failed (exit {result.returncode}); raw output withheld, remote state retained." + safe_details)
     return result.stdout

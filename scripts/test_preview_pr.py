@@ -1,6 +1,7 @@
 """Offline checks at the PR lifecycle and GitHub/provider API boundaries."""
 
 import copy
+import json
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -199,6 +200,34 @@ class InventoryTest(unittest.TestCase):
             preview_pr.discover(github, {}, dispatch=True, cleanup_only=True)
         self.assertEqual(dispatched, [{"ref": "main", "inputs": {"pr": "123", "dry_run": "false", "cleanup_only": "true"}}])
 
+    def test_cleanup_discovery_skips_failed_lookups_but_dispatches_verified_closed_prs(self):
+        response = (b'<ListBucketResult><IsTruncated>false</IsTruncated>'
+                    b'<Contents><Key>previews/pr-123/terraform.tfstate</Key><ETag>"state-1"</ETag></Contents>'
+                    b'<Contents><Key>previews/pr-124/terraform.tfstate</Key><ETag>"state-2"</ETag></Contents>'
+                    b'</ListBucketResult>')
+        github = preview_pr.GitHub(REPOSITORY, "fixture-token")
+        dispatched = []
+
+        def api(path, method="GET", body=None):
+            if path == "/pulls/123":
+                raise preview_pr.PreviewError("private-http-details")
+            if path == "/pulls/124":
+                return pull(number=124, state="closed", head={"repo": None})
+            if path == "/actions/workflows/preview.yml/dispatches":
+                dispatched.append(body)
+                return None
+            self.fail(path)
+
+        with patch.object(preview_pr, "r2_request", return_value=response), \
+                patch.object(github, "api", side_effect=api), patch("builtins.print") as output:
+            with self.assertRaises(preview_pr.PreviewError):
+                preview_pr.discover(github, {}, dispatch=True, cleanup_only=True)
+        self.assertEqual(dispatched, [{"ref": "main", "inputs": {"pr": "124", "dry_run": "false", "cleanup_only": "true"}}])
+        report = json.loads(output.call_args.args[0])
+        self.assertEqual(report["prs"], [124])
+        self.assertEqual(report["unverified_prs"], [123])
+        self.assertNotIn("private-http-details", str(output.call_args_list))
+
     def test_unknown_pagination_fails_instead_of_silently_missing_states(self):
         with patch.object(preview_pr, "r2_request", return_value=b'<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>'):
             with self.assertRaises(preview_pr.PreviewError):
@@ -386,27 +415,48 @@ class InfrastructureTest(unittest.TestCase):
         self.assertIn("backup", str(error.exception).lower())
         self.assertEqual(mutations, [])
 
-    def test_nats_failure_does_not_redeploy_unrelated_workloads(self):
-        infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
-        saved = state()
-        saved["values"]["root_module"]["resources"].append({
-            "address": "dokploy_application.nats", "type": "dokploy_application",
-            "values": {"id": "app-nats", "environment_id": "env-123", "name": "nats", "app_name": "cashus-pr-123-nats-id"}})
+    def test_nats_startup_repair_never_queues_workload_redeploys(self):
+        for startup in ("initialized", "missing-mount", "missing-start", "tainted-start"):
+            for status in ("idle", "error", "done"):
+                infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
+                saved = state()
+                resources = saved["values"]["root_module"]["resources"]
+                resources.extend([
+                    {"address": "dokploy_application.nats", "type": "dokploy_application", "values": {
+                        "id": "app-nats", "environment_id": "env-123", "name": "nats", "app_name": "cashus-pr-123-nats-id"}},
+                    {"address": "dokploy_mount.nats", "type": "dokploy_mount", "values": {
+                        "id": "mount-nats", "service_id": "app-nats", "volume_name": "cashus-pr-123-0123456789ab-js"}},
+                    {"address": "terraform_data.nats_start", "type": "terraform_data", "values": {
+                        "id": "start-nats", "input": {"application_id": "app-nats"}}},
+                ])
+                if startup == "missing-mount":
+                    resources.pop(-2)
+                elif startup == "missing-start":
+                    resources.pop()
+                elif startup == "tainted-start":
+                    resources[-1]["tainted"] = True
 
-        def api(endpoint, key, route, query=None, payload=None):
-            if route == "application.one":
-                return {"applicationId": query["applicationId"], "applicationStatus": "error"}
-            if route in ("deployment.queueList", "deployment.all"):
-                return []
-            self.fail(route)
+                def api(endpoint, key, route, query=None, payload=None):
+                    if route == "application.one":
+                        return {"applicationId": query["applicationId"],
+                                "applicationStatus": status if query["applicationId"] == "app-nats" else "error"}
+                    if route in ("deployment.queueList", "deployment.all"):
+                        return []
+                    self.fail(route)
 
-        with patch.object(infra, "inspect", return_value=saved), \
-                patch.object(preview, "dokploy_call", side_effect=api), \
-                patch.object(preview, "lifecycle") as mutation:
-            with self.assertRaises(preview_pr.PreviewError) as error:
-                infra.apply(preview_pr.Current("deploy", "feature/test", "a" * 40), lambda: None)
-        self.assertIn("NATS", str(error.exception))
-        mutation.assert_not_called()
+                with self.subTest(startup=startup, status=status), patch.object(infra, "inspect", return_value=saved), \
+                        patch.object(preview, "dokploy_call", side_effect=api), \
+                        patch.object(preview, "lifecycle") as mutation:
+                    current = preview_pr.Current("deploy", "feature/test", "a" * 40)
+                    if startup == "initialized" and status != "done":
+                        with self.assertRaisesRegex(preview_pr.PreviewError, "NATS"):
+                            infra.apply(current, lambda: None)
+                        mutation.assert_not_called()
+                    else:
+                        infra.apply(current, lambda: None)
+                        mutation.assert_called_once()
+                        self.assertEqual(mutation.call_args.args[0].command, "apply")
+                        self.assertEqual(mutation.call_args.args[0].redeploy, startup == "initialized")
 
     def test_unknown_migration_still_runs_app_readiness_checks(self):
         infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
@@ -573,6 +623,35 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(destroyed, [])
         infra.apply.assert_called_once()
 
+    def test_cleanup_only_reopen_clears_its_own_safe_abort_marker(self):
+        github, infra = services()
+        closed = preview_pr.Current("destroy")
+        opened = preview_pr.Current("deploy", "feature/test", "b" * 40)
+        github.current.side_effect = [closed, opened, opened]
+        infra.destroy.side_effect = lambda guard: guard()
+        preview_pr.reconcile(github, infra, 123, cleanup_only=True)
+        self.assertEqual(github.comment.call_count, 2)
+        self.assertIn(preview_pr.RECOVERY_MARKER, github.comment.call_args_list[0].args[1])
+        self.assertNotIn(preview_pr.RECOVERY_MARKER, github.comment.call_args.args[1])
+        infra.apply.assert_not_called()
+
+    def test_cleanup_only_preserves_preexisting_and_uncertain_write_markers(self):
+        github, infra = services()
+        github.recovery_required.return_value = True
+        with self.assertRaises(preview_pr.PreviewError):
+            preview_pr.reconcile(github, infra, 123, cleanup_only=True)
+        github.comment.assert_not_called()
+        infra.destroy.assert_not_called()
+        for error in (preview.StateRecoveryError("private-state"), KeyboardInterrupt()):
+            github, infra = services()
+            github.current.side_effect = [preview_pr.Current("destroy"), preview_pr.Current("deploy")]
+            infra.destroy.side_effect = error
+            with self.subTest(error=type(error).__name__), self.assertRaises((preview.StateRecoveryError, KeyboardInterrupt)):
+                preview_pr.reconcile(github, infra, 123, cleanup_only=True)
+            self.assertIn(preview_pr.RECOVERY_MARKER, github.comment.call_args.args[1])
+            self.assertNotIn("private-state", str(github.comment.call_args_list))
+            infra.apply.assert_not_called()
+
     def test_dry_run_inspects_without_mutating_infrastructure_or_comments(self):
         for action in ("deploy", "destroy", "retain"):
             github, infra = services()
@@ -603,6 +682,43 @@ class ReconcileTest(unittest.TestCase):
         self.assertNotIn("private-provider-secret", str(github.comment.call_args))
         self.assertIn("incomplete", github.comment.call_args.args[1])
         infra.report.assert_called_once()
+
+    def test_failed_fallback_task_inspection_keeps_cleanup_retryable(self):
+        github, _ = services()
+        github.current.return_value = preview_pr.Current("destroy")
+        infra = preview_pr.Infrastructure(config(), 123, "proxy", "key")
+        saved = state()
+        saved["values"]["root_module"]["resources"].append({
+            "address": "terraform_data.database_guard", "type": "terraform_data",
+            "values": {"id": "guard-123", "input": {"pr": 123}}})
+        applied = []
+
+        def lifecycle(args, config, endpoint, key, guard=None, quiet=False):
+            if args.command == "inspect":
+                return saved
+            self.assertEqual(args.command, "destroy")
+            guard(saved)
+            applied.append(True)
+
+        def api(endpoint, key, route, query=None, payload=None):
+            if route == "application.one":
+                return {"applicationId": "app-api", "appName": "cashus-pr-123-api-random", "applicationStatus": "done"}
+            if route in ("deployment.queueList", "deployment.all"):
+                return []
+            if route == "docker.getServiceContainersByAppName":
+                return [{"containerId": "disappeared-task"}]
+            if route == "docker.getConfig":
+                return None
+            self.fail(route)
+
+        with patch.object(preview, "lifecycle", side_effect=lifecycle), \
+                patch.object(preview_pr, "r2_request", return_value=b'{"encryption_version":"v0","encrypted_data":"fixture"}'), \
+                patch.object(preview, "dokploy_call", side_effect=api), patch.object(preview, "http_request", return_value=b"ok"):
+            with self.assertRaises(preview_pr.PreviewError):
+                preview_pr.reconcile(github, infra, 123)
+        self.assertEqual(applied, [])
+        self.assertIn("incomplete", github.comment.call_args.args[1])
+        self.assertNotIn(preview_pr.RECOVERY_MARKER, github.comment.call_args.args[1])
 
     def test_state_write_failure_sets_a_persistent_recovery_block(self):
         github, infra = services()

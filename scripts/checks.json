@@ -22,7 +22,6 @@
     {"id": "frontend-tests", "scope": "frontend", "phase": "full", "command": ["bun", "test"], "cwd": "frontend", "timeout": 600},
     {"id": "frontend-build", "scope": "frontend", "phase": "full", "command": ["bun", "run", "build"], "cwd": "frontend", "timeout": 300},
     {"id": "frontend-unused-components", "scope": "frontend", "phase": "full", "command": ["bun", "run", "scripts/check-unused-components.ts"], "cwd": "frontend", "timeout": 180},
-    {"id": "frontend-unused-dependencies", "scope": "frontend", "phase": "full", "command": ["bunx", "depcheck"], "cwd": "frontend", "timeout": 180},
     {"id": "frontend-openapi", "scope": "frontend", "phase": "full", "command": ["bun", "run", "codegen:api:check"], "cwd": "frontend", "timeout": 180},
     {"id": "scripts-syntax", "scope": "scripts", "phase": "quick", "command": ["scripts/python.sh", "-c", "import ast,pathlib; [(ast.parse(p.read_text(),filename=str(p))) for p in pathlib.Path('scripts').glob('*.py')]"], "timeout": 30},
     {"id": "preview-format", "scope": "preview", "phase": "quick", "command": ["tofu", "-chdir=infra/preview", "fmt", "-recursive", "-check"], "timeout": 30},

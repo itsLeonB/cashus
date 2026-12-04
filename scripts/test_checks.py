@@ -86,6 +86,30 @@ class CheckPlanTest(unittest.TestCase):
                 plan = self.plan("--base", "HEAD~1")
                 self.assertEqual(self.selected_scopes(plan), expected)
 
+    def test_shared_ci_action_selects_all_scopes_across_entrypoints(self):
+        path = ".github/actions/check-plan/action.yml"
+        target = self.root / path
+        target.parent.mkdir(parents=True)
+        target.write_text("shared action fixture")
+        self.git("add", path)
+        staged = self.plan("--staged")
+        self.git("commit", "-qm", "change shared CI plan")
+        head = self.git("rev-parse", "HEAD").strip()
+        local = self.plan("--base", self.base)
+        pushed = self.cli("--plan", "--pre-push",
+                          input=f"refs/heads/test {head} refs/heads/test {self.base}\n")
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        event = self.root / ".git/event.json"
+        event.write_text(json.dumps({"before": self.base}))
+        ci = self.cli("--plan", "--ci", env={"GITHUB_EVENT_PATH": str(event)})
+        self.assertEqual(ci.returncode, 0, ci.stderr)
+        for entrypoint, plan in (("local", local), ("staged", staged),
+                                 ("pre-push", json.loads(pushed.stdout)),
+                                 ("CI", json.loads(ci.stdout))):
+            with self.subTest(entrypoint=entrypoint):
+                self.assertEqual(self.selected_scopes(plan), {"backend", "frontend", "scripts", "preview"})
+                self.assertEqual(plan["checks"], local["checks"])
+
     def test_deletions_and_cross_scope_renames_keep_both_sides(self):
         self.commit("backend/old.go", "old")
         base = self.git("rev-parse", "HEAD").strip()
@@ -129,7 +153,7 @@ class CheckPlanTest(unittest.TestCase):
         self.git("add", "backend/model.go")
         staged = self.plan("--staged", "--phase", "quick")
         self.assertEqual({c["id"] for c in staged["checks"] if c["selected"]},
-                         {"backend-format", "backend-standards"})
+                         {"backend-format", "backend-standards", "backend-lint"})
 
     def fake_commands(self, failed=None):
         path = self.root / "scripts/checks.json"

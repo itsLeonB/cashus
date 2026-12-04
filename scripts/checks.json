@@ -1,6 +1,6 @@
 {
   "rules": [
-    {"paths": ["scripts/checks.py", "scripts/checks.json", "scripts/git-pre-*.sh", "Makefile"], "scopes": ["backend", "frontend", "scripts", "preview"]},
+    {"paths": ["scripts/checks.py", "scripts/checks.json", "scripts/git-pre-*.sh", ".github/actions/check-plan/**", "Makefile"], "scopes": ["backend", "frontend", "scripts", "preview"]},
     {"paths": ["backend/openapi.json"], "scopes": ["backend", "frontend"]},
     {"paths": ["backend/**", ".github/actions/setup-go/**", ".github/workflows/backend-ci.yml"], "scopes": ["backend"]},
     {"paths": ["frontend/**", ".github/actions/setup-bun/**", ".github/workflows/frontend-ci.yml"], "scopes": ["frontend"]},
@@ -11,7 +11,7 @@
     {"id": "backend-format", "scope": "backend", "phase": "quick", "command": ["make", "-C", "backend", "format-check"], "timeout": 180},
     {"id": "backend-standards", "scope": "backend", "phase": "quick", "command": ["make", "-C", "backend", "standards-check"], "timeout": 180},
     {"id": "backend-dependencies", "scope": "backend", "phase": "full", "command": ["go", "-C", "backend", "mod", "verify"], "timeout": 180},
-    {"id": "backend-lint", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "lint"], "timeout": 600},
+    {"id": "backend-lint", "scope": "backend", "phase": "quick", "command": ["make", "-C", "backend", "lint"], "timeout": 600},
     {"id": "backend-tests", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "test-coverage"], "timeout": 1200},
     {"id": "backend-integration", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "test-integration"], "timeout": 600},
     {"id": "backend-build", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "build-all"], "timeout": 600},

@@ -1,82 +1,58 @@
-name: CI
+name: Frontend checks
 
 on:
   push:
     branches: [main]
-    paths: ["frontend/**", "backend/openapi.json", ".github/workflows/frontend-ci.yml"]
   pull_request:
     branches: [main, dev]
-    paths: ["frontend/**", "backend/openapi.json", ".github/workflows/frontend-ci.yml"]
 
-defaults:
-  run:
-    working-directory: frontend
+permissions:
+  contents: read
 
 jobs:
-  test:
-    name: Run Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Setup
-        uses: ./.github/actions/setup-bun
-        with:
-          working-directory: frontend
-      - name: Run tests with Chrome
-        env:
-          CHROME_BIN: /usr/bin/google-chrome
-        run: |
-          test -x "$CHROME_BIN"
-          bun test
-
-  lint:
-    name: Run Lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Setup
-        uses: ./.github/actions/setup-bun
-        with:
-          working-directory: frontend
-      - run: bun lint
-
-  build:
-    name: Build Project
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Setup
-        uses: ./.github/actions/setup-bun
-        with:
-          working-directory: frontend
-      - run: bun run build
-
-  audit:
-    name: Quality Audits
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Setup
-        uses: ./.github/actions/setup-bun
-        with:
-          working-directory: frontend
-      - name: Check unused components
-        run: bun run scripts/check-unused-components.ts
-      - name: Check unused dependencies
-        run: bunx depcheck
-
-  openapi-drift:
-    name: OpenAPI Codegen Drift Check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+  selection:
+    runs-on: ubuntu-24.04
+    outputs:
+      frontend: ${{ steps.plan.outputs.frontend }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Setup
-        uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/check-plan
+        id: plan
+
+  verify:
+    name: Frontend verification
+    needs: selection
+    if: needs.selection.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CHROME_BIN: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
         with:
           working-directory: frontend
-      - name: Verify generated API types are up to date with backend/openapi.json
-        run: bun run codegen:api:check
+      - name: Install the CASH-41 browser when its package is present
+        run: |
+          if [ -x frontend/node_modules/.bin/playwright ]; then
+            cd frontend && bunx --no-install playwright install --with-deps chromium
+          else
+            echo '::warning::CASH-41 Playwright package is absent; the shared browser check will fail.'
+          fi
+      - name: Run shared frontend checks
+        run: /usr/bin/python3 scripts/checks.py --ci --scope frontend --results .check-results/frontend.json
+      - name: Upload verification receipt and browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-check-results
+          path: |
+            .check-results/frontend.json
+            frontend/playwright-report/
+            frontend/test-results/

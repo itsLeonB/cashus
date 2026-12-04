@@ -18,7 +18,12 @@ migrate \
 build-migrate \
 test-migrate \
 openapi \
-openapi-check
+openapi-check \
+format-check \
+standards-check \
+standards-report \
+test-standards \
+test-integration
 
 help:
 	@echo "Makefile commands:"
@@ -28,6 +33,10 @@ help:
 	@echo "  make worker-hot              - Start the worker with hot reload (requires air)"
 	@echo "  make job                     - Run administrative asset sync"
 	@echo "  make wire                    - Regenerate internal/provider/wire_gen.go"
+	@echo "  make format-check            - Check gofmt and goimports without edits"
+	@echo "  make standards-check         - Quick format and mechanical Go checks"
+	@echo "  make test-standards          - Test the standards checker CLI"
+	@echo "  make test-integration        - Run internal DB integration tests in disposable Postgres"
 	@echo "  make lint                    - Run golangci-lint on the codebase"
 	@echo "  make vulncheck               - Run govulncheck for known vulnerabilities"
 	@echo "  make test                    - Run all tests"
@@ -65,8 +74,27 @@ migrate:
 build-migrate:
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-w -s' -o bin/migrate ./cmd/migrate
 
+TEST_TIMEOUT ?= 10m
+TEST_PACKAGES := ./internal/... ./cmd/standards
+
+# Migration tests own TLS-enabled Docker databases; do not add them to the internal DB target.
 test-migrate: build-migrate
-	go test -tags integration -count=1 -v ./cmd/migrate $(TEST_ARGS)
+	go test -race -tags integration -timeout=$(TEST_TIMEOUT) -count=1 -v ./cmd/migrate $(TEST_ARGS)
+
+format-check:
+	@set -eu; report=$$(mktemp); trap 'rm -f "$$report"' EXIT HUP INT TERM; \
+	status=0; golangci-lint fmt --diff > "$$report" || status=$$?; \
+	cat "$$report"; \
+	test "$$status" -eq 0 && test ! -s "$$report"
+
+standards-check:
+	go run ./cmd/standards -baseline scripts/standards-baseline.json
+
+standards-report:
+	go run ./cmd/standards -json
+
+test-integration:
+	env -i PATH="$$PATH" HOME="$$HOME" bash scripts/test-integration.sh $(TEST_ARGS)
 
 wire:
 	go generate ./internal/provider/...
@@ -78,27 +106,29 @@ lint:
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
+test-standards:
+	go test -count=1 ./cmd/standards $(TEST_ARGS)
+
 test:
-	@echo "Running all tests..."
-	go test -race ./internal/...; \
+	go test -race -timeout=$(TEST_TIMEOUT) $(TEST_PACKAGES) $(TEST_ARGS)
+	$(MAKE) test-migrate
 
 test-verbose:
-	@echo "Running all tests with verbose output..."
-	go test -race -v ./internal/...; \
+	$(MAKE) test TEST_ARGS='-v $(TEST_ARGS)'
 
-test-coverage:
-	@echo "Running all tests with coverage report..."
-	go test -race -v -coverprofile=coverage.out -covermode=atomic ./internal/...; \
+test-coverage: build-migrate
+	@set -eu; reports=$$(mktemp -d); trap 'rm -rf "$$reports"' EXIT HUP INT TERM; \
+	go test -race -timeout=$(TEST_TIMEOUT) -coverprofile="$$reports/unit.out" -covermode=atomic $(TEST_PACKAGES) $(TEST_ARGS); \
+	go test -race -tags integration -timeout=$(TEST_TIMEOUT) -count=1 -coverprofile="$$reports/migrate.out" -covermode=atomic ./cmd/migrate $(TEST_ARGS); \
+	{ head -n 1 "$$reports/unit.out"; tail -n +2 "$$reports/unit.out"; tail -n +2 "$$reports/migrate.out"; } > coverage.out
 
-test-coverage-html:
-	@echo "Running all tests and generating HTML coverage report..."
-	go test -race -v -coverprofile=coverage.out -covermode=atomic ./internal/... && \
-	go tool cover -html=coverage.out -o coverage.html && \
-	echo "Coverage report generated: coverage.html"; \
+test-coverage-html: test-coverage
+	go tool cover -html=coverage.out -o coverage.html
+	@echo "Coverage report generated: coverage.html"
 
 test-clean:
-	@echo "Cleaning test cache and running tests..."
-	go clean -testcache && go test -race -v ./internal/...; \
+	go clean -testcache
+	$(MAKE) test-verbose
 
 build:
 	@echo "Building HTTP server..."
@@ -132,18 +162,7 @@ openapi:
 # identically in CI and in a dirty local working tree.
 openapi-check:
 	@echo "Checking openapi.json is up to date..."
-	@tmpfile=$$(mktemp) && \
-	go run ./cmd/openapi > "$$tmpfile" && \
-	diffout=$$(diff -u openapi.json "$$tmpfile"); \
-	status=$$?; \
-	rm -f "$$tmpfile"; \
-	if [ $$status -eq 0 ]; then \
-		echo "openapi.json is up to date."; \
-	else \
-		echo ""; \
-		echo "openapi.json is out of date (checked-in vs regenerated):"; \
-		echo "$$diffout"; \
-		echo ""; \
-		echo "Run 'make openapi' and commit the result."; \
-		exit 1; \
-	fi
+	@set -eu; tmpfile=$$(mktemp); trap 'rm -f "$$tmpfile"' EXIT HUP INT TERM; \
+	go run ./cmd/openapi > "$$tmpfile"; \
+	diff -u openapi.json "$$tmpfile"; \
+	echo "openapi.json is up to date."

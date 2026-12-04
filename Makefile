@@ -10,9 +10,30 @@ install-language-servers
 
 PYTHON ?= python3
 TOFU ?= tofu
+CHECK_ARGS ?=
+
+.PHONY: check check-quick check-plan install-git-hooks install-pre-commit-hook
+check:
+	$(PYTHON) scripts/checks.py $(CHECK_ARGS)
+
+check-quick:
+	$(PYTHON) scripts/checks.py --phase quick $(CHECK_ARGS)
+
+check-plan:
+	$(PYTHON) scripts/checks.py --plan $(CHECK_ARGS)
+
+install-git-hooks: install-pre-commit-hook install-pre-push-hook
+
+install-pre-commit-hook:
+	@hooks=$$(git rev-parse --git-path hooks); mkdir -p "$$hooks"; \
+	cp scripts/git-pre-commit.sh "$$hooks/pre-commit"; chmod +x "$$hooks/pre-commit"
+
 
 help:
 	@echo "Makefile commands:"
+	@echo "  make check / check-quick     - Shared full / quick changed-path checks (Python 3.12+)"
+	@echo "  make check-plan             - Print selected checks without running them"
+	@echo "  make install-git-hooks      - Install quick pre-commit and full pre-push checks"
 	@echo "  make lint                    - Lint backend + frontend"
 	@echo "  make test                    - Test backend + frontend + scripts"
 	@echo "  make test-scripts            - Test deployment scripts locally (no cloud calls)"
@@ -90,13 +111,12 @@ openapi-check-frontend:
 	cd frontend && bun run codegen:api:check
 
 install-pre-push-hook:
-	@mkdir -p .git/hooks
-	@cp scripts/git-pre-push.sh .git/hooks/pre-push
-	@chmod +x .git/hooks/pre-push
+	@hooks=$$(git rev-parse --git-path hooks); mkdir -p "$$hooks"; \
+	cp scripts/git-pre-push.sh "$$hooks/pre-push"; chmod +x "$$hooks/pre-push"
 	@echo "Pre-push hook installed successfully!"
 
 uninstall-pre-push-hook:
-	@rm -f .git/hooks/pre-push
+	@rm -f "$$(git rev-parse --git-path hooks)/pre-push"
 	@echo "Pre-push hook uninstalled successfully!"
 
 install-language-servers:

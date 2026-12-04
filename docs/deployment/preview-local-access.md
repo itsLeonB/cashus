@@ -86,6 +86,8 @@ pr=123
      --config "$config" --pr "$pr" --confirm-pr "$pr"
    ```
 
+- Missing closure guard after partial destroy: use [partial-cleanup recovery](#retry-a-partial-cleanup) instead of repeating `preview.py destroy`.
+
 ## Keep state and data safe
 
 - State: `previews/pr-123/terraform.tfstate` + `.tflock`; encrypted state/plans; same bucket/key/encryption key across machines
@@ -109,6 +111,22 @@ pr=123
 | Stale lock | Prove no writer remains before approved `tofu force-unlock`; never delete lock objects manually |
 | Lost encryption key | Recover the key/backup; stop mutations. Keep the old key during an approved rotation |
 | Unsaved resource ID | Verify ownership; import into existing state if supported. Failed/canceled Vercel deployments require approved manual cleanup |
+
+## Retry a partial cleanup
+
+- Use after partial destroy removes `terraform_data.database_guard` but leaves DB resources
+- Requirements: closed GitHub PR; `preview.yml` on `main`; authenticated GitHub CLI with workflow-dispatch access
+- Verify the workflow uses the same R2 account, bucket and encryption key as the failed manual run
+- Recovery marker or state-write recovery output: complete [state recovery](#recover-failed-operations) first; never bypass it
+
+```sh
+gh workflow run preview.yml --repo github.com/itsLeonB/cashus --ref main \
+  -f pr="${pr:?Set pr to the target PR number}" \
+  -f cleanup_only=true -f dry_run=false
+```
+
+- Guard repair: metadata only, no DB replacement; the job then retries guarded cleanup in the existing state
+- Open PR or different backend: stop and obtain an approved recovery path; do not bypass the guard
 
 ## Verify cleanup
 

@@ -100,6 +100,7 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
                     else:
                         self.assertEqual(result.returncode, 1)
                         self.assertIn("closure guard", result.stderr)
+                        self.assertIn("docs/deployment/preview-local-access.md#retry-a-partial-cleanup", result.stderr)
                         self.assertNotIn("apply", commands)
 
     def test_r2_does_not_inherit_an_aws_session_token(self):

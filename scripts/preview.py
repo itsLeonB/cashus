@@ -625,7 +625,9 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
             changes = {resource["address"]: resource["change"]["actions"] for resource in planned.get("resource_changes", [])}
             if (any("delete" in changes.get(address, []) for address in ("neon_branch.preview", "neon_endpoint.preview"))
                     and changes.get("terraform_data.database_guard") != ["delete"]):
-                raise PreviewError("Database deletion requires a fresh in-apply closure guard; re-arm it before cleanup.")
+                raise PreviewError("Database deletion requires a fresh in-apply closure guard. "
+                                   "For a closed GitHub PR, use cleanup-only workflow recovery: "
+                                   "docs/deployment/preview-local-access.md#retry-a-partial-cleanup.")
         run_tofu(binary, module, ["apply", "-json", "-input=false", "-lock-timeout=60s", str(plan)], env, recovery_dir=workspace)
         if arming_guard:
             return

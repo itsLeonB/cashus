@@ -38,8 +38,9 @@ jobs:
       - uses: ./.github/actions/setup-bun
         with:
           working-directory: frontend
+      - uses: ./.github/actions/setup-python
       - name: Run shared frontend checks
-        run: /usr/bin/python3 scripts/checks.py --ci --scope frontend --results .check-results/frontend.json
+        run: scripts/python.sh scripts/checks.py --ci --scope frontend --results .check-results/frontend.json
       - name: Upload verification receipt and browser evidence
         if: always()
         uses: actions/upload-artifact@v7

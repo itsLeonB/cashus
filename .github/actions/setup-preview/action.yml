@@ -3,6 +3,7 @@ description: Install pinned OpenTofu and write the public preview configuration
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/setup-python
     - name: Install OpenTofu 1.12.12
       shell: bash
       run: |
@@ -18,7 +19,7 @@ runs:
         echo "$RUNNER_TEMP/preview-bin" >> "$GITHUB_PATH"
     - name: Write trusted public inputs
       if: env.PREVIEW_CONFIG_JSON != ''
-      shell: python
+      shell: scripts/python.sh {0}
       run: |
         import json, os, pathlib
         path = pathlib.Path("infra/preview/config.local.json")

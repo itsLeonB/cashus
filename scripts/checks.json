@@ -1,6 +1,6 @@
 {
   "rules": [
-    {"paths": ["scripts/checks.py", "scripts/checks.json", "scripts/git-pre-*.sh", ".github/actions/check-plan/**", "Makefile"], "scopes": ["backend", "frontend", "scripts", "preview"]},
+    {"paths": [".python-version", ".uv-version", "scripts/python.sh", "scripts/checks.py", "scripts/checks.json", "scripts/git-pre-*.sh", ".github/actions/check-plan/**", "Makefile"], "scopes": ["backend", "frontend", "scripts", "preview"]},
     {"paths": ["backend/openapi.json"], "scopes": ["backend", "frontend"]},
     {"paths": ["backend/**", ".github/actions/setup-go/**", ".github/workflows/backend-ci.yml"], "scopes": ["backend"]},
     {"paths": ["frontend/**", ".github/actions/setup-bun/**", ".github/workflows/frontend-ci.yml"], "scopes": ["frontend"]},
@@ -24,7 +24,7 @@
     {"id": "frontend-unused-components", "scope": "frontend", "phase": "full", "command": ["bun", "run", "scripts/check-unused-components.ts"], "cwd": "frontend", "timeout": 180},
     {"id": "frontend-unused-dependencies", "scope": "frontend", "phase": "full", "command": ["bunx", "depcheck"], "cwd": "frontend", "timeout": 180},
     {"id": "frontend-openapi", "scope": "frontend", "phase": "full", "command": ["bun", "run", "codegen:api:check"], "cwd": "frontend", "timeout": 180},
-    {"id": "scripts-syntax", "scope": "scripts", "phase": "quick", "command": ["python3", "-c", "import ast,pathlib; [(ast.parse(p.read_text(),filename=str(p))) for p in pathlib.Path('scripts').glob('*.py')]"], "timeout": 30},
+    {"id": "scripts-syntax", "scope": "scripts", "phase": "quick", "command": ["scripts/python.sh", "-c", "import ast,pathlib; [(ast.parse(p.read_text(),filename=str(p))) for p in pathlib.Path('scripts').glob('*.py')]"], "timeout": 30},
     {"id": "preview-format", "scope": "preview", "phase": "quick", "command": ["tofu", "-chdir=infra/preview", "fmt", "-recursive", "-check"], "timeout": 30},
     {"id": "scripts-tests", "scope": "scripts", "phase": "full", "command": ["sh", "scripts/test-scripts-offline.sh"], "timeout": 900},
     {"id": "preview-tests", "scope": "preview", "phase": "full", "command": ["make", "test-preview"], "timeout": 900}

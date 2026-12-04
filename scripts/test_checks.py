@@ -19,15 +19,19 @@ class CheckPlanTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / "scripts").mkdir()
-        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh"):
+        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh", "python.sh"):
             path = SOURCE / "scripts" / name
             if path.exists():
                 shutil.copy(path, self.root / "scripts" / name)
+        for name in (".python-version", ".uv-version"):
+            shutil.copy(SOURCE / name, self.root / name)
+        (self.root / ".tools").symlink_to(SOURCE / ".tools", target_is_directory=True)
         self.git("init", "-q")
+        (self.root / ".git/info/exclude").write_text(".tools\n")
         self.git("config", "user.email", "checks@example.test")
         self.git("config", "user.name", "Check Tests")
         shutil.copy(SOURCE / "Makefile", self.root / "Makefile")
-        self.git("add", "scripts", "Makefile")
+        self.git("add", "scripts", "Makefile", ".python-version", ".uv-version")
         self.commit("README.md", "base")
         self.base = self.git("rev-parse", "HEAD").strip()
 
@@ -388,7 +392,8 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
 
     def test_ci_configuration_keeps_all_entrypoints_on_the_same_plan(self):
         action = (SOURCE / ".github/actions/check-plan/action.yml").read_text()
-        self.assertIn("scripts/checks.py --ci --plan", action)
+        self.assertIn("scripts/python.sh scripts/checks.py --ci --plan", action)
+        self.assertIn("./.github/actions/setup-python", action)
         for workflow, scope in (("backend", "backend"), ("frontend", "frontend"), ("preview", "scripts")):
             text = (SOURCE / f".github/workflows/{workflow}-ci.yml").read_text()
             with self.subTest(workflow=workflow):
@@ -396,7 +401,8 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
                 self.assertIn(f"scripts/checks.py --ci --scope {scope}", text)
                 self.assertNotIn("    paths:", text)  # No second changed-path policy.
                 self.assertIn("fetch-depth: 0", text)
-                self.assertIn("ubuntu-24.04", text)  # /usr/bin/python3 is 3.12+.
+                self.assertIn("ubuntu-24.04", text)
+                self.assertNotIn("/usr/bin/python3", text)
                 self.assertIn("--results .check-results/", text)
         pins = (SOURCE / "infra/preview/versions.tf").read_text()
         setup = (SOURCE / ".github/actions/setup-preview/action.yml").read_text()

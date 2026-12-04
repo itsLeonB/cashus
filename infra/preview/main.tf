@@ -135,7 +135,7 @@ resource "terraform_data" "nats_volume" {
   input = { name = "${local.name}-${random_id.owner.hex}-js" }
   provisioner "local-exec" {
     when        = destroy
-    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview.py"]
+    interpreter = ["/bin/sh", "${path.module}/../../scripts/python.sh", "${path.module}/../../scripts/preview.py"]
     command     = "internal-volume-remove"
     environment = { PREVIEW_VOLUME_NAME = self.input.name }
   }
@@ -179,7 +179,7 @@ resource "terraform_data" "nats_start" {
     networks = dokploy_application.nats.network_ids, health = dokploy_application.nats.swarm
   }))]
   provisioner "local-exec" {
-    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview.py"]
+    interpreter = ["/bin/sh", "${path.module}/../../scripts/python.sh", "${path.module}/../../scripts/preview.py"]
     command     = "internal-nats-start"
     environment = { PREVIEW_APPLICATION_ID = self.input.application_id }
   }
@@ -190,7 +190,7 @@ resource "terraform_data" "database_guard" {
   input = { pr = var.pr_number }
   provisioner "local-exec" {
     when        = destroy
-    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview_pr.py"]
+    interpreter = ["/bin/sh", "${path.module}/../../scripts/python.sh", "${path.module}/../../scripts/preview_pr.py"]
     command     = "internal-closed-check"
     environment = { PREVIEW_PR_NUMBER = tostring(self.input.pr) }
   }
@@ -231,7 +231,7 @@ resource "terraform_data" "access_guard" {
   }
   provisioner "local-exec" {
     when        = destroy
-    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview_pr.py"]
+    interpreter = ["/bin/sh", "${path.module}/../../scripts/python.sh", "${path.module}/../../scripts/preview_pr.py"]
     command     = "internal-stop"
     environment = {
       PREVIEW_PR_NUMBER = tostring(self.input.pr)
@@ -250,7 +250,7 @@ resource "terraform_data" "backend_retry" {
     source_branch  = var.source_branch
   }
   provisioner "local-exec" {
-    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview.py"]
+    interpreter = ["/bin/sh", "${path.module}/../../scripts/python.sh", "${path.module}/../../scripts/preview.py"]
     command     = "internal-redeploy"
     environment = {
       PREVIEW_BACKEND_APPS   = jsonencode(self.input.apps)
@@ -299,7 +299,7 @@ resource "terraform_data" "frontend_tls_ready" {
   input            = { url = "https://${local.frontend_host}" }
   triggers_replace = [vercel_project_domain.preview.id]
   provisioner "local-exec" {
-    interpreter = ["/usr/bin/python3", "${path.module}/../../scripts/preview.py"]
+    interpreter = ["/bin/sh", "${path.module}/../../scripts/python.sh", "${path.module}/../../scripts/preview.py"]
     command     = "internal-frontend-tls-ready"
     environment = { PREVIEW_FRONTEND_URL = self.input.url }
   }

@@ -35,9 +35,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-preview
       - name: Run shared script and preview checks
-        env:
-          PYTHON: /usr/bin/python3
-        run: /usr/bin/python3 scripts/checks.py --ci --scope scripts --scope preview --results .check-results/preview.json
+        run: scripts/python.sh scripts/checks.py --ci --scope scripts --scope preview --results .check-results/preview.json
       - name: Upload verification receipt
         if: always()
         uses: actions/upload-artifact@v7

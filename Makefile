@@ -8,11 +8,19 @@ openapi-check openapi-check-backend openapi-check-frontend \
 install-pre-push-hook uninstall-pre-push-hook \
 install-language-servers
 
-PYTHON ?= python3
+.DEFAULT_GOAL := check
+
+override PYTHON := $(CURDIR)/scripts/python.sh
 TOFU ?= tofu
 CHECK_ARGS ?=
 
-.PHONY: check check-quick check-plan install-git-hooks install-pre-commit-hook
+.PHONY: setup-python check-python check check-quick check-plan install-git-hooks install-pre-commit-hook
+setup-python:
+	@scripts/python.sh --setup
+
+check-python:
+	@$(PYTHON) -c 'import ssl,sys; ssl.create_default_context(); print(sys.version); print(ssl.OPENSSL_VERSION)'
+
 check:
 	$(PYTHON) scripts/checks.py $(CHECK_ARGS)
 
@@ -31,6 +39,8 @@ install-pre-commit-hook:
 
 help:
 	@echo "Makefile commands:"
+	@echo "  make setup-python           - Install pinned uv and Python (online)"
+	@echo "  make check-python           - Verify the selected Python version and TLS"
 	@echo "  make check / check-quick     - Shared full / quick changed-path checks (Python 3.12+)"
 	@echo "  make check-plan             - Print selected checks without running them"
 	@echo "  make install-git-hooks      - Install quick pre-commit and full pre-push checks"

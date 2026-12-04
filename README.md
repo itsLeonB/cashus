@@ -23,12 +23,16 @@ Run `make check-plan` to see which checks your changes need. `scripts/checks.jso
 | `make install-git-hooks` | Install check-only pre-commit and full pre-push hooks |
 | `make check CHECK_ARGS='--all'` | Run every check, regardless of changed paths |
 
-Use Python 3.12+, the Go version from `backend/go.mod`, Bun, installed frontend dependencies, and Docker. Install `golangci-lint`, `gosec`, and OpenTofu at the version in `infra/preview/versions.tf`. Script tests also need OpenSSL, `ip`, `unshare`, and password-free `sudo` for a network namespace. CI installs tools before tests; tests cannot install missing tools. If `python3` points to an older version, set `PYTHON` to your Python 3.12+ binary.
+Run `make setup-python` while online before checks. It installs uv from `.uv-version` into ignored `.tools/bin` and installs the managed Python patch from `.python-version`. `make check-python` checks the runtime and TLS support. The Python pin selects the [Python 3.12 security release](https://www.python.org/downloads/release/python-31213/); uv supplies its prebuilt runtime.
+
+Use `scripts/python.sh scripts/your_script.py` for root Python scripts. Make, Git hooks, CI, child checks, and preview lifecycle hooks use this selector. It rejects other uv versions and never downloads Python or packages during normal commands. Missing tools fail with a setup command; host Python and `PYTHON` overrides cannot change the runtime. Standard-library scripts need no virtual environment or package install.
+
+Other checks need the Go version from `backend/go.mod`, Bun, installed frontend dependencies, and Docker. Install `golangci-lint`, `gosec`, and OpenTofu at the version in `infra/preview/versions.tf`. Script tests also need OpenSSL, `ip`, `unshare`, and password-free `sudo` for a network namespace. CI installs tools before tests; tests cannot install missing tools.
 
 For example, run the full plan and save its results:
 
 ```sh
-PYTHON=/usr/bin/python3 make check \
+make check \
   CHECK_ARGS='--results .check-results/local.json'
 ```
 

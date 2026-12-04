@@ -775,7 +775,7 @@ def main():
     args = parser.parse_args()
     try:
         if sys.version_info < (3, 12):
-            raise PreviewError("Use Python 3.12 or newer; /usr/bin/python3 is the tested command.")
+            raise PreviewError("Use scripts/python.sh; run make setup-python to install the pinned runtime.")
         if args.command.startswith("internal-"):
             internal_operation(args.command)
             return 0

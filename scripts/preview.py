@@ -553,7 +553,7 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
         result = subprocess.run(["git", "check-ref-format", "--branch", args.branch], capture_output=True)
         if result.returncode or result.stdout.strip() != args.branch.encode():
             raise PreviewError("Invalid source branch; use its literal name, not checkout shorthand.")
-    binary = os.environ.get("TOFU", "tofu")
+    binary = os.environ.get("TOFU", str(Path(__file__).resolve().parents[1] / ".tools/bin/tofu"))
     env = {key: value for key, value in os.environ.items()
            if key != "AWS_SESSION_TOKEN" and not key.startswith(("TF_", "DOKPLOY_", "CF_CLIENT_", "INFISICAL_", "R2_", "CASHUS_PREVIEW_STATE_"))}
     env.update({"DOKPLOY_ENDPOINT": endpoint, "DOKPLOY_API_KEY": proxy_key, "TF_IN_AUTOMATION": "1",

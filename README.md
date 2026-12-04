@@ -27,7 +27,7 @@ Run `make setup-python` while online before checks. It installs uv from `.uv-ver
 
 Use `scripts/python.sh scripts/your_script.py` for root Python scripts. Make, Git hooks, CI, child checks, and preview lifecycle hooks use this selector. It rejects other uv versions and never downloads Python or packages during normal commands. Missing tools fail with a setup command; host Python and `PYTHON` overrides cannot change the runtime. Standard-library scripts need no virtual environment or package install.
 
-Other checks need the Go version from `backend/go.mod`, Bun, installed frontend dependencies, and Docker. Install `golangci-lint`, `gosec`, and OpenTofu at the version in `infra/preview/versions.tf`. Script tests also need OpenSSL; they do not need sudo. CI installs tools before tests; tests cannot install missing tools.
+Other checks need the Go version from `backend/go.mod`, Bun, installed frontend dependencies, and Docker. Install `golangci-lint` on `PATH`. Install `gosec` and OpenTofu in the ignored `.tools/bin` directory; checks call those paths directly. Use the OpenTofu version in `infra/preview/versions.tf` and verify the release checksum from `.github/actions/setup-preview/action.yml`. Script tests also need OpenSSL; they do not need sudo. CI installs tools before tests; tests cannot install missing tools.
 
 For example, run the full plan and save its results:
 

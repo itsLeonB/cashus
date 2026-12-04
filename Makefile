@@ -11,7 +11,7 @@ install-language-servers
 .DEFAULT_GOAL := check
 
 override PYTHON := $(CURDIR)/scripts/python.sh
-TOFU ?= tofu
+export TOFU ?= $(CURDIR)/.tools/bin/tofu
 CHECK_ARGS ?=
 
 .PHONY: setup-python check-python check check-quick check-plan install-git-hooks install-pre-commit-hook

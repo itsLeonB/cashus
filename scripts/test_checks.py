@@ -417,6 +417,19 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertFalse(json.loads(receipt.read_text())["inputs_unchanged"])
         self.assertIn("inputs changed", result.stderr)
 
+    def test_repo_local_check_tools_do_not_depend_on_path(self):
+        policy = json.loads((SOURCE / "scripts/checks.json").read_text())
+        for check_id, binary in (("backend-security", "gosec"), ("preview-format", "tofu")):
+            with self.subTest(check=check_id):
+                check = next(c for c in policy["checks"] if c["id"] == check_id)
+                executable = SOURCE / check.get("cwd", ".") / check["command"][0]
+                self.assertEqual(executable.resolve(), SOURCE / ".tools/bin" / binary)
+        setup = (SOURCE / ".github/actions/setup-preview/action.yml").read_text()
+        self.assertNotIn("GITHUB_PATH", setup)
+        self.assertIn('.tools/bin', setup)
+        backend = (SOURCE / ".github/workflows/backend-ci.yml").read_text()
+        self.assertIn('GOBIN="$PWD/.tools/bin" go install', backend)
+
     def test_ci_configuration_keeps_all_entrypoints_on_the_same_plan(self):
         action = (SOURCE / ".github/actions/check-plan/action.yml").read_text()
         self.assertIn("scripts/python.sh scripts/checks.py --ci --plan", action)

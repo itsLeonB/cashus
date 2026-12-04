@@ -14,9 +14,8 @@ runs:
           https://github.com/opentofu/opentofu/releases/download/v1.12.12/tofu_1.12.12_linux_amd64.zip \
           --output "$directory/tofu.zip"
         echo "723df4d3044ca2e1fd8469d715a24869889c53e7f45458b1f2ea2e40e344789d  $directory/tofu.zip" | sha256sum --check --status
-        mkdir -p "$RUNNER_TEMP/preview-bin"
-        unzip -q "$directory/tofu.zip" tofu -d "$RUNNER_TEMP/preview-bin"
-        echo "$RUNNER_TEMP/preview-bin" >> "$GITHUB_PATH"
+        mkdir -p .tools/bin
+        unzip -oq "$directory/tofu.zip" tofu -d .tools/bin
     - name: Write trusted public inputs
       if: env.PREVIEW_CONFIG_JSON != ''
       shell: sh scripts/python.sh {0}

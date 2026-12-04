@@ -27,10 +27,10 @@ Add this `frontend/knip.json` configuration:
 Run from `frontend/`:
 
 ```sh
-bunx --bun knip --production --include files,exports
+bun run check:unused
 ```
 
-For repeatable CI, add Knip as a pinned dev dependency and use `knip --production --include files,exports` as a package script. The `!` suffix marks production patterns; the negated test patterns keep test files out of production-only file findings. Knip documents production mode as excluding development and test-only inputs. The `--include` filter limits output to file and export findings, not package-unused results ([production mode](https://knip.dev/features/production-mode), [CLI arguments](https://knip.dev/reference/cli), [configuration](https://knip.dev/reference/configuration)). Vite config discovery comes from Knip's Vite plugin, which is enabled because this repo depends on Vite.
+The committed `check:unused` script uses the pinned dependency with `--production --include files,exports --no-exit-code`. Findings return exit `0`; configuration and internal errors remain exit `2`. The `!` suffix marks production patterns; the negated test patterns keep test files out of production-only file findings. Knip documents production mode as excluding development and test-only inputs. The `--include` filter limits output to file and export findings, not package-unused results ([production mode](https://knip.dev/features/production-mode), [CLI arguments](https://knip.dev/reference/cli), [configuration](https://knip.dev/reference/configuration)). Vite config discovery comes from Knip's Vite plugin, which is enabled because this repo depends on Vite.
 
 Do not run an auto-fix or delete reported files from this report alone. Knip is static analysis, not proof that a file is unreachable at runtime.
 
@@ -40,7 +40,7 @@ Do not run an auto-fix or delete reported files from this report alone. Knip is 
 - Literal dynamic imports such as `import("./landing/PricingSection")` are visible in this repo. Knip warns that imports built from template strings can be unresolved; add known targets as entries or inspect them manually ([issue handling](https://knip.dev/guides/handling-issues)).
 - Production mode intentionally ignores test-only usage. A component used only by a test may therefore appear unused for production. Check tests before removal.
 - Runtime conventions, generated paths, reflection, and external consumers can hide use from a static graph. This repo's private SPA lowers the external-consumer risk, but does not remove it. Treat every finding as a review item.
-- The suggested config and command were not run. They are a proposal based on current files and Knip's documentation.
+- Research did not run the proposed setup. The later implementation added `frontend/knip.json` and CLI fixture tests; use the committed `check:unused` command.
 
 ## Alternatives
 
@@ -55,4 +55,4 @@ Knip ranks first because it covers both files and exports, provides explicit pro
 
 - Read the frontend guide, package manifest, scanner, root guide, and existing research note at revision `25ba377`.
 - Checked Knip's current configuration, entry-file, Vite, production-mode, CLI, and issue-handling docs, plus upstream release pages for the three tools.
-- Did not install dependencies, run the proposed command, run cleanup, or change frontend files.
+- During research, did not install dependencies, run the proposed command, run cleanup, or change frontend files.

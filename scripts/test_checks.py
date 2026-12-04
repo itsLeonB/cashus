@@ -426,6 +426,46 @@ if not marker.exists():
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
 
+    def test_different_receipts_keep_separate_failure_logs(self):
+        self.fake_commands()
+        policy_path = self.root / "scripts/checks.json"
+        logs = []
+        for name in ("before", "after"):
+            policy = json.loads(policy_path.read_text())
+            policy["checks"][0]["command"] = [sys.executable, "-c",
+                f"import sys; print('{name} evidence'); sys.exit(9)"]
+            policy_path.write_text(json.dumps(policy))
+            receipt = self.root / f".git/{name}.json"
+            result = self.cli("--all", "--check", "backend-format", "--results", str(receipt))
+            self.assertEqual(result.returncode, 1)
+            check = json.loads(receipt.read_text())["checks"][0]
+            logs.append(Path(check["output_log"]))
+        self.assertNotEqual(logs[0], logs[1])
+        self.assertEqual(logs[0].read_text().strip(), "before evidence")
+        self.assertEqual(logs[1].read_text().strip(), "after evidence")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write despite directory permissions")
+    def test_log_write_error_preserves_the_check_output_and_exit_code(self):
+        self.fake_commands()
+        directory = self.root / ".git"
+        receipt = directory / "write-error.json"
+        receipt.touch()
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            f"import os,sys; print('original failure evidence'); os.chmod({str(directory)!r}, 0o500); sys.exit(9)"]
+        policy_path.write_text(json.dumps(policy))
+        try:
+            result = self.cli("--all", "--check", "backend-format", "--results", str(receipt))
+        finally:
+            directory.chmod(0o700)
+        self.assertEqual(result.returncode, 1)
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual(check["exit_code"], 9)
+        self.assertNotIn("output_log", check)
+        self.assertIn("original failure evidence", result.stdout)
+        self.assertIn("could not save", result.stderr)
+
     def test_failure_shows_both_streams_and_the_exit_code(self):
         self.fake_commands()
         path = self.root / "scripts/checks.json"

@@ -137,9 +137,8 @@ def missing_tools(check):
 
 def run_check(check, output_log=None):
     started = time.monotonic()
+    log_saved = False
     try:
-        if output_log:
-            output_log.unlink(missing_ok=True)
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as output:
             process = subprocess.Popen(check["command"], cwd=ROOT / check.get("cwd", "."),
                                        stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
@@ -163,16 +162,20 @@ def run_check(check, output_log=None):
                 code = 124
             if code != 0:
                 if output_log:
-                    output_log.parent.mkdir(parents=True, exist_ok=True)
-                    with open(output_log, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as log:
-                        output.seek(0)
-                        shutil.copyfileobj(output, log)
+                    try:
+                        output_log.parent.mkdir(parents=True, exist_ok=True)
+                        with open(output_log, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as log:
+                            output.seek(0)
+                            shutil.copyfileobj(output, log)
+                        log_saved = True
+                    except OSError as error:
+                        print(f"{check['id']}: could not save check log: {error}", file=sys.stderr)
                 output.seek(0)
                 shutil.copyfileobj(output, sys.stdout)
     except OSError as error:
         print(f"{check['id']}: {error}", file=sys.stderr)
         code = 127
-    return "passed" if code == 0 else "failed", code, round(time.monotonic() - started, 2)
+    return "passed" if code == 0 else "failed", code, round(time.monotonic() - started, 2), log_saved
 
 
 def main():
@@ -234,18 +237,19 @@ def main():
         receipt["missing_prerequisites"] = prerequisites
         failed = bool(prerequisites)
         for check in checks:
-            output_log = Path(args.results).resolve().parent / f"{check['id']}.log" if args.results else None
+            output_log = Path(str(Path(args.results).resolve()) + ".logs") / f"{check['id']}.log" if args.results else None
+            log_saved = False
             if check["id"] in prerequisites:
                 status, code, seconds = "failed", 127, 0
             elif check["selected"] and not prerequisites:
-                status, code, seconds = run_check(check, output_log)
+                status, code, seconds, log_saved = run_check(check, output_log)
             else:
                 status, code, seconds = "skipped", None, 0
             if status == "failed":
                 print(f"FAILED {check['id']} (exit {code}): {' '.join(check['command'])}", flush=True)
             failed |= status == "failed"
             result = {**check, "status": status, "exit_code": code, "seconds": seconds}
-            if status == "failed" and not prerequisites and output_log and output_log.is_file():
+            if log_saved:
                 result["output_log"] = str(output_log)
             receipt["checks"].append(result)
         receipt["inputs_unchanged"] = before == fingerprint() and receipt["sha"] == git("rev-parse", "HEAD")

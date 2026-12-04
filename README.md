@@ -25,7 +25,7 @@ Run `make check-plan` to see which checks your changes need. `scripts/checks.jso
 | `make push` | Push and save separate hook and Git exit codes |
 | `make check CHECK_ARGS='--all'` | Run every check, regardless of changed paths |
 
-Run `make setup-tools` while online before checks. It uses the same Python, Go-tool, and OpenTofu installers as CI, then runs the frozen frontend dependency install. Go check tools build with the toolchain from `backend/go.mod`.
+Run `make setup-tools` while online before checks. It uses the same Python, Go-tool, and OpenTofu installers as CI, then runs the frozen frontend dependency install. Go uses automatic toolchain selection for these `@latest` installs; CI installs the Go version from `backend/go.mod` first.
 
 For Python alone, run `make setup-python`. It installs uv from `.uv-version` into ignored `.tools/bin` and installs the managed Python patch from `.python-version`. `make check-python` checks the runtime and TLS support. The Python pin selects the [Python 3.12 security release](https://www.python.org/downloads/release/python-31213/); uv supplies its prebuilt runtime.
 
@@ -71,7 +71,7 @@ Run `cd frontend && bun run check:unused` for an advisory Knip report of unused 
 
 ### Review check results
 
-Pass reviewers the receipt from `--results`, its exact commit SHA, and the command. Commit first, rerun affected checks, and give reviewers that receipt. Results from a different SHA or input hash do not count. The receipt includes each command, scope, exit status, and elapsed time. Reviewers reuse matching results and run focused checks for suspected faults instead of repeating full suites. Receipts never bypass pre-push or CI checks.
+Pass reviewers the receipt from `--results`, its exact commit SHA, and the command. Commit first, rerun affected checks, and give reviewers that receipt. Results from a different SHA or input hash do not count. The receipt includes each command, scope, exit status, and elapsed time. Each receipt stores failed-check logs in its own `<receipt>.logs` directory. Reviewers reuse matching results and run focused checks for suspected faults instead of repeating full suites. Receipts never bypass pre-push or CI checks.
 
 ### Frontend command dependency
 

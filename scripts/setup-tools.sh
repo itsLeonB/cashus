@@ -12,7 +12,14 @@ case "${1:-}" in
     preview)
         case "$(uname -s)/$(uname -m)" in
             Linux/x86_64) ;;
-            *) echo 'OpenTofu setup supports Linux x86_64; install the pinned release in .tools/bin for your platform.' >&2; exit 1 ;;
+            *)
+                if [ -x "$root/.tools/bin/tofu" ] && version=$("$root/.tools/bin/tofu" version) &&
+                    printf '%s\n' "$version" | grep -Fxq 'OpenTofu v1.12.12'; then
+                    exit 0
+                fi
+                echo 'OpenTofu setup supports Linux x86_64; install the pinned release in .tools/bin for your platform.' >&2
+                exit 1
+                ;;
         esac
         directory=$(mktemp -d)
         trap 'rm -rf "$directory"' EXIT HUP INT TERM

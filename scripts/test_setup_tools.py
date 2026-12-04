@@ -57,6 +57,30 @@ Path(sys.argv[sys.argv.index('--output') + 1]).write_bytes(b'invalid release arc
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / ".tools/bin/tofu").exists())
 
+    def test_unsupported_platform_accepts_only_a_working_pinned_manual_binary(self):
+        uname = self.bin / "uname"
+        uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n')
+        uname.chmod(0o755)
+        directory = self.root / ".tools/bin"
+        directory.mkdir(parents=True)
+        tofu = directory / "tofu"
+        for output, code, expected in (("OpenTofu v1.12.12", 0, 0),
+                                       ("OpenTofu v1.12.13", 0, 1),
+                                       ("OpenTofu v1.12.12", 1, 1)):
+            with self.subTest(output=output, code=code):
+                tofu.write_text(f"#!/bin/sh\necho '{output}'\nexit {code}\n")
+                tofu.chmod(0o755)
+                before = tofu.read_bytes()
+                result = subprocess.run(["sh", "scripts/setup-tools.sh", "preview"], cwd=self.root,
+                                        env=self.env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertEqual(tofu.read_bytes(), before)
+        tofu.unlink()
+        result = subprocess.run(["sh", "scripts/setup-tools.sh", "preview"], cwd=self.root,
+                                env=self.env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("install the pinned release", result.stderr)
+
     def test_setup_tools_uses_the_same_installers_as_ci(self):
         result = subprocess.run(["make", "-n", "setup-tools"], cwd=ROOT,
                                 capture_output=True, text=True, timeout=15)

@@ -198,6 +198,33 @@ class CheckPlanTest(unittest.TestCase):
         self.git("add", "scripts/checks.json")
         self.git("commit", "-qm", "fake executable tool boundary")
 
+    def test_success_is_silent_even_when_a_check_writes_to_stderr(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import sys; print('successful stdout'); print('successful stderr', file=sys.stderr)"]
+        path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--check", "backend-format")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "")
+
+    def test_failure_shows_both_streams_and_the_exit_code(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import sys; print('failure stdout'); print('failure stderr', file=sys.stderr); sys.exit(9)"]
+        path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--check", "backend-format")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("failure stdout", result.stdout)
+        self.assertIn("failure stderr", result.stdout)
+        self.assertIn("FAILED backend-format (exit 9)", result.stdout)
+        self.assertNotIn("PASSED ", result.stdout)
+        self.assertNotIn("SKIPPED ", result.stdout)
+
     def test_failures_record_pass_fail_skip_and_block_the_push(self):
         self.fake_commands("backend-standards")
         base = self.git("rev-parse", "HEAD").strip()
@@ -239,8 +266,8 @@ class CheckPlanTest(unittest.TestCase):
         hook = subprocess.run(["sh", "scripts/git-pre-commit.sh"], cwd=self.root,
                               env=env, text=True, capture_output=True, timeout=15)
         self.assertEqual(hook.returncode, 0, hook.stderr)
-        self.assertIn("PASSED backend-format", hook.stdout)
-        self.assertIn("SKIPPED backend-tests", hook.stdout)
+        self.assertEqual(hook.stdout, "")
+        self.assertEqual(hook.stderr, "")
         (self.root / "backend/model.go").write_text("unstaged")
         result = self.cli("--staged", "--phase", "quick")
         self.assertEqual(result.returncode, 1)

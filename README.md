@@ -51,7 +51,7 @@ The three existing CI workflows use this plan without separate path filters. Ima
 
 The offline script command creates a network namespace with only loopback enabled. Fake HTTP/TLS servers work; external requests and child-process downloads fail. Run `make test-scripts` for the same suite without network isolation when diagnosing a local failure. `make test-preview` installs pinned providers and runs the separate preview checks.
 
-Each check reports `PASSED`, `FAILED`, or `SKIPPED`. A failed or timed-out check returns a nonzero exit; later checks still report their results. The runner never rewrites source files or suppresses security failures. Existing leaf commands (`make lint`, `make test`, and build targets) remain available, but do not select checks by changed paths.
+Successful and skipped checks stay silent. Failed checks print their output, command, and exit code. The JSON receipt records `passed`, `failed`, and `skipped` for every check. A failed or timed-out check returns a nonzero exit; later checks still run. The runner never rewrites source files or suppresses security failures. Existing leaf commands (`make lint`, `make test`, and build targets) remain available, but do not select checks by changed paths.
 
 ### Review check results
 

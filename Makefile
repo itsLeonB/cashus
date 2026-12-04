@@ -53,6 +53,7 @@ test-preview:
 	$(TOFU) -chdir=infra/preview init -backend=false -input=false -lockfile=readonly; \
 	$(TOFU) -chdir=infra/preview fmt -recursive -check; \
 	$(TOFU) -chdir=infra/preview validate; \
+	$(PYTHON) scripts/check_preview_guard_schema.py "$(TOFU)"; \
 	$(TOFU) -chdir=infra/preview test
 
 vulncheck: vulncheck-backend

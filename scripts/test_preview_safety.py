@@ -169,11 +169,12 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
             env.update({"TF_CLI_ARGS": "-lock=false", "TF_CLI_ARGS_init": "-input=true",
                         "TF_CLI_ARGS_fmt": "-write=true", "TF_CLI_ARGS_validate": "-json",
                         "TF_CLI_ARGS_test": "-filter=absent", "TF_CLI_ARGS_other": "unexpected"})
-            result = subprocess.run(["make", "-f", str(ROOT / "Makefile"), "test-preview", "TOFU=" + env["TOFU"]],
-                                    cwd=ROOT, env=env, text=True, capture_output=True, timeout=15)
+            result = subprocess.run(["make", "-f", str(ROOT / "Makefile"), "test-preview", "TOFU=" + env["TOFU"],
+                                     "PYTHON=" + sys.executable], cwd=ROOT, env=env, text=True, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             calls = self.calls(root)
-            self.assertEqual([call["command"] for call in calls], ["init", "fmt", "validate", "test"])
+            self.assertEqual([call["command"] for call in calls], ["init", "fmt", "validate", "validate", "validate", "test"])
+            self.assertEqual(len({call["data"] for call in calls}), 1)
             self.assertFalse(any(call["cli_args"] for call in calls))
             self.assertIn("-input=false", calls[0]["args"])
 

@@ -354,6 +354,12 @@ def state_numbers(config):
     return numbers
 
 
+def nats_startup_pending(resources):
+    return (any(address not in resources for address in (
+        "dokploy_application.nats", "dokploy_mount.nats", "terraform_data.nats_start"))
+        or resources["terraform_data.nats_start"].get("tainted") is True)
+
+
 class Infrastructure:
     def __init__(self, config, number, endpoint, key):
         self.config, self.number, self.endpoint, self.key = config, number, endpoint, key
@@ -377,6 +383,7 @@ class Infrastructure:
         resources = owned_resources(state, self.config, self.number)
         # Drain prior asynchronous builds before submitting another branch-HEAD release.
         self.wait_for_builds(resources, guard)
+        repair_startup = nats_startup_pending(resources)
         retry = self.backend_failed(resources)
 
         def before_apply(prior):
@@ -386,11 +393,15 @@ class Infrastructure:
         guard()
         self.run("apply", current, before_apply, redeploy=retry)
         self.wait_for_builds(owned_resources(self.inspect(), self.config, self.number), guard)
+        if repair_startup:
+            resources = owned_resources(self.inspect(), self.config, self.number)
+            if not nats_startup_pending(resources) and self.backend_failed(resources):
+                guard()
+                self.run("apply", current, before_apply, redeploy=True)
+                self.wait_for_builds(owned_resources(self.inspect(), self.config, self.number), guard)
 
     def backend_failed(self, resources):
-        nats_start = resources.get("terraform_data.nats_start")
-        startup_pending = "dokploy_application.nats" in resources and (
-            "dokploy_mount.nats" not in resources or not nats_start or nats_start.get("tainted") is True)
+        startup_pending = nats_startup_pending(resources)
         retry = False
         for resource in resources.values():
             if resource["type"] == "dokploy_application":
@@ -552,16 +563,22 @@ class Infrastructure:
 class Changed(Exception):
     """The PR changed at an execution boundary; resolve it again."""
 
+    def __init__(self, current):
+        super().__init__("The PR changed at an execution boundary.")
+        self.current = current
+
 
 def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
     if not dry_run and github.recovery_required(number):
         raise PreviewError("State recovery is required; refusing further mutation.")
     started = False
+    observed = None
     for _ in range(5):
-        current = github.current(number)
+        current = observed if observed is not None else github.current(number)
+        observed = None
         if cleanup_only and current.action != "destroy":
             if started:
-                github.comment(number, "Cleanup stopped: PR is no longer closed. Existing state retained.")
+                github.comment(number, "Cleanup stopped after observing that the PR reopened. Existing state retained.")
             return
         if dry_run:
             state = infra.inspect()
@@ -570,8 +587,9 @@ def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
             return
 
         def guard():
-            if github.current(number) != current:
-                raise Changed()
+            observed = github.current(number)
+            if observed != current:
+                raise Changed(observed)
 
         metadata = (f"\nRequested branch: <code>{escape(current.branch)}</code>\nRequested head: `{current.sha}` (branch HEAD builds, not a deployed-SHA guarantee)."
                     if current.sha else "")
@@ -595,7 +613,8 @@ def reconcile(github, infra, number, cleanup_only=False, dry_run=False):
             guard()
             github.comment(number, result + metadata)
             return
-        except Changed:
+        except Changed as changed:
+            observed = changed.current
             continue
         except preview.StateRecoveryError:
             github.comment(number, RECOVERY_MARKER + "\nPreview incomplete: state recovery required. Do not retry apply or cleanup until you recover and verify the existing encrypted state.")
@@ -647,13 +666,19 @@ def discover(github, config, dispatch=False, dry_run=False, cleanup_only=False):
                 unverified.append(number)
                 print(f"PR {number}: status unverified; cleanup dispatch skipped.", file=sys.stderr)
         numbers = closed
+    failed_dispatches = []
     for number in sorted(numbers):
         if dispatch and not dry_run:
-            github.api("/actions/workflows/preview.yml/dispatches", "POST", {
-                "ref": "main", "inputs": {"pr": str(number), "dry_run": "false", "cleanup_only": str(cleanup_only).lower()}})
-    print(json.dumps({"prs": sorted(numbers), "dry_run": dry_run, "unverified_prs": unverified}))
-    if unverified:
-        raise PreviewError("Some PR statuses could not be verified; those PRs were not dispatched.")
+            try:
+                github.api("/actions/workflows/preview.yml/dispatches", "POST", {
+                    "ref": "main", "inputs": {"pr": str(number), "dry_run": "false", "cleanup_only": str(cleanup_only).lower()}})
+            except (PreviewError, preview.ProbeError, OSError, ValueError, TypeError, KeyError, AttributeError):
+                failed_dispatches.append(number)
+                print(f"PR {number}: workflow dispatch outcome unverified.", file=sys.stderr)
+    print(json.dumps({"prs": sorted(numbers), "dry_run": dry_run,
+                      "unverified_prs": unverified, "failed_dispatch_prs": failed_dispatches}))
+    if unverified or failed_dispatches:
+        raise PreviewError("Some PR lookups or workflow dispatches failed; see the reported PR numbers.")
 
 
 def canonical_pr(value):

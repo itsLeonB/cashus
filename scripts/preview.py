@@ -502,6 +502,23 @@ def check_plan(plan, destroying=False):
     return actions
 
 
+def database_guard_configuration(number, guard_resources):
+    branch = guard_resources["neon_branch.preview"]["values"]
+    endpoint = guard_resources.get("neon_endpoint.preview", {}).get("values")
+    recovery_values = {"pr": number, "branch": {name: branch.get(name) for name in ("project_id", "name", "parent_id")}}
+    resources = {
+        "neon_branch": {"preview": {name: "${var.recovery.branch." + name + "}" for name in recovery_values["branch"]}},
+        "terraform_data": {"database_guard": {"input": {"pr": "${var.recovery.pr}"},
+            "depends_on": ["neon_endpoint.preview" if endpoint else "neon_branch.preview"]}}}
+    if endpoint:
+        recovery_values["endpoint"] = {"project_id": endpoint["project_id"], "type": endpoint.get("type", "read_write"),
+                                       "autoscaling_limit_min_cu": endpoint.get("autoscaling_limit_min_cu", 0.25)}
+        resources["neon_endpoint"] = {"preview": {name: "${var.recovery.endpoint." + name + "}"
+            for name in recovery_values["endpoint"]}}
+        resources["neon_endpoint"]["preview"]["branch_id"] = "${neon_branch.preview.id}"
+    return {"variable": {"recovery": {"type": "any"}}, "resource": resources}, recovery_values
+
+
 def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
     arming_guard = args.command == "arm-database-guard"
     destroying = args.command in ("destroy", "inspect", "arm-database-guard")
@@ -575,25 +592,12 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
         variables.write_text(json.dumps(inputs))
         if arming_guard:
             # Persist dependencies too: destroy uses saved state, not newly added config edges.
-            branch = args.guard_resources["neon_branch.preview"]["values"]
-            endpoint = args.guard_resources.get("neon_endpoint.preview", {}).get("values")
-            recovery_values = {"pr": args.pr, "branch": {name: branch.get(name) for name in ("project_id", "name", "parent_id")}}
-            resources = {
-                "neon_branch": {"preview": {name: "${var.recovery.branch." + name + "}" for name in recovery_values["branch"]}},
-                "terraform_data": {"database_guard": {"input": {"pr": "${var.recovery.pr}"},
-                    "depends_on": ["neon_endpoint.preview" if endpoint else "neon_branch.preview"]}}}
-            if endpoint:
-                recovery_values["endpoint"] = {"project_id": endpoint["project_id"], "type": endpoint.get("type", "read_write"),
-                                               "autoscaling_limit_min_cu": endpoint.get("autoscaling_limit_min_cu", 0.25)}
-                resources["neon_endpoint"] = {"preview": {name: "${var.recovery.endpoint." + name + "}"
-                    for name in recovery_values["endpoint"]}}
-                resources["neon_endpoint"]["preview"]["branch_id"] = "${neon_branch.preview.id}"
+            configuration, recovery_values = database_guard_configuration(args.pr, args.guard_resources)
             recovery_module = directory / "guard-recovery"
             recovery_module.mkdir(mode=0o700)
             for name in ("versions.tf", ".terraform.lock.hcl"):
                 copyfile(module / name, recovery_module / name)
-            (recovery_module / "guard.tf.json").write_text(json.dumps({
-                "variable": {"recovery": {"type": "any"}}, "resource": resources}))
+            (recovery_module / "guard.tf.json").write_text(json.dumps(configuration))
             variables.write_text(json.dumps({"recovery": recovery_values}))
             module = recovery_module
         run_tofu(binary, module, ["init", "-json", "-reconfigure", "-input=false", "-lockfile=readonly", "-backend-config=" + str(backend_path)], env)

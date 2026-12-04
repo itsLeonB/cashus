@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -19,12 +18,11 @@ class GuardRecoveryTest(unittest.TestCase):
         binary = shutil.which(os.environ.get("TOFU", "tofu"))
         if not binary:
             self.skipTest("OpenTofu is required for the native recovery check")
-        with tempfile.TemporaryDirectory() as cache:
-            for endpoint_present in (True, False):
-                with self.subTest(endpoint_present=endpoint_present):
-                    self.check_retry(binary, endpoint_present, cache)
+        for endpoint_present in (True, False):
+            with self.subTest(endpoint_present=endpoint_present):
+                self.check_retry(binary, endpoint_present)
 
-    def check_retry(self, binary, endpoint_present, cache):
+    def check_retry(self, binary, endpoint_present):
         fixture = test_preview_safety.PreviewSafetyCLITest()
         with fixture.cli() as (root, env, _):
             module = root / "infra/preview"
@@ -85,16 +83,6 @@ class GuardRecoveryTest(unittest.TestCase):
                     generated = json.loads(path.read_text())
                     guard = generated["resource"]["terraform_data"]["database_guard"]
                     self.assertEqual(guard["depends_on"], ["neon_" + dependency + ".preview"])
-                    schema_module = root / "schema-validation"
-                    schema_module.mkdir()
-                    shutil.copyfile(path, schema_module / "guard.tf.json")
-                    for name in ("versions.tf", ".terraform.lock.hcl"):
-                        shutil.copyfile(test_preview_safety.ROOT / "infra/preview" / name, schema_module / name)
-                    schema_env = dict(native_env, TF_DATA_DIR=str(schema_module / "data"), TF_PLUGIN_CACHE_DIR=cache)
-                    for command in (("init", "-backend=false", "-input=false", "-lockfile=readonly"), ("validate", "-no-color")):
-                        result = subprocess.run([binary, "-chdir=" + str(schema_module), *command], env=schema_env,
-                                                text=True, capture_output=True, timeout=120)
-                        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
                     # Replace only the cloud storage adapter; keep the generated guard and its dependency.
                     generated["resource"].pop("neon_branch")
                     generated["resource"].pop("neon_endpoint", None)

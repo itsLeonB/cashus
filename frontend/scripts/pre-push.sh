@@ -27,7 +27,7 @@ echo "✅ Build successful"
 
 # Check unused components
 echo "4. Checking unused components..."
-bun run scripts/check-unused-components.ts
+bun run check:unused || exit $?
 echo "⚠ Note: Unused component check is informational only"
 
 echo "5. Checking unused dependencies..."

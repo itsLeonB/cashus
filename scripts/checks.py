@@ -121,9 +121,25 @@ def fingerprint():
     return digest.hexdigest()
 
 
-def run_check(check):
+def missing_tools(check):
+    cwd = ROOT / check.get("cwd", ".")
+    missing = []
+    for tool in dict.fromkeys([check["command"][0], *check.get("requires", [])]):
+        if "/" in tool:
+            path = cwd / tool
+            available = path.is_file() and os.access(path, os.X_OK)
+        else:
+            available = shutil.which(tool) is not None
+        if not available:
+            missing.append(tool)
+    return missing
+
+
+def run_check(check, output_log=None):
     started = time.monotonic()
     try:
+        if output_log:
+            output_log.unlink(missing_ok=True)
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as output:
             process = subprocess.Popen(check["command"], cwd=ROOT / check.get("cwd", "."),
                                        stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
@@ -146,6 +162,11 @@ def run_check(check):
                 process.wait()
                 code = 124
             if code != 0:
+                if output_log:
+                    output_log.parent.mkdir(parents=True, exist_ok=True)
+                    with open(output_log, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as log:
+                        output.seek(0)
+                        shutil.copyfileobj(output, log)
                 output.seek(0)
                 shutil.copyfileobj(output, sys.stdout)
     except OSError as error:
@@ -205,16 +226,28 @@ def main():
             raise ValueError("pre-push requires a clean worktree so checks match the pushed commit")
         receipt = {"sha": plan["sha"], "input_sha256": before, "phase": args.phase,
                    "invocation": sys.argv[1:], "paths": plan["paths"], "checks": []}
-        failed = False
+        prerequisites = {check["id"]: missing_tools(check) for check in checks if check["selected"]}
+        prerequisites = {name: missing for name, missing in prerequisites.items() if missing}
+        for name, missing in prerequisites.items():
+            print(f"FAILED prerequisites for {name}: {', '.join(missing)}. "
+                  "Run make setup-tools; see README.md for platform prerequisites.", file=sys.stderr)
+        receipt["missing_prerequisites"] = prerequisites
+        failed = bool(prerequisites)
         for check in checks:
-            if check["selected"]:
-                status, code, seconds = run_check(check)
+            output_log = Path(args.results).resolve().parent / f"{check['id']}.log" if args.results else None
+            if check["id"] in prerequisites:
+                status, code, seconds = "failed", 127, 0
+            elif check["selected"] and not prerequisites:
+                status, code, seconds = run_check(check, output_log)
             else:
                 status, code, seconds = "skipped", None, 0
             if status == "failed":
                 print(f"FAILED {check['id']} (exit {code}): {' '.join(check['command'])}", flush=True)
             failed |= status == "failed"
-            receipt["checks"].append({**check, "status": status, "exit_code": code, "seconds": seconds})
+            result = {**check, "status": status, "exit_code": code, "seconds": seconds}
+            if status == "failed" and not prerequisites and output_log and output_log.is_file():
+                result["output_log"] = str(output_log)
+            receipt["checks"].append(result)
         receipt["inputs_unchanged"] = before == fingerprint() and receipt["sha"] == git("rev-parse", "HEAD")
         if not receipt["inputs_unchanged"]:
             print("FAILED inputs changed during checks; rerun affected checks", file=sys.stderr)

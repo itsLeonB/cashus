@@ -14,6 +14,21 @@ override PYTHON := $(CURDIR)/scripts/python.sh
 export TOFU ?= $(CURDIR)/.tools/bin/tofu
 CHECK_ARGS ?=
 
+.PHONY: setup-tools setup-go-tools setup-preview-tools setup-frontend-tools push
+setup-tools: setup-python setup-go-tools setup-preview-tools setup-frontend-tools
+
+setup-go-tools:
+	@sh scripts/setup-tools.sh go
+
+setup-preview-tools:
+	@sh scripts/setup-tools.sh preview
+
+setup-frontend-tools:
+	cd frontend && bun install --frozen-lockfile
+
+push:
+	@scripts/push.sh
+
 .PHONY: setup-python check-python check check-quick check-plan install-git-hooks install-pre-commit-hook
 setup-python:
 	@scripts/python.sh --setup
@@ -39,6 +54,8 @@ install-pre-commit-hook:
 
 help:
 	@echo "Makefile commands:"
+	@echo "  make setup-tools            - Install check tools and frontend dependencies (online)"
+	@echo "  make push                   - Push with separate hook and Git exit receipts"
 	@echo "  make setup-python           - Install pinned uv and Python (online)"
 	@echo "  make check-python           - Verify the selected Python version and TLS"
 	@echo "  make check / check-quick     - Shared full / quick changed-path checks (Python 3.12+)"

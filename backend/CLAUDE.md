@@ -5,13 +5,24 @@
 After making code changes, verify the implementation using:
 
 ```bash
+make format-check
+make standards-check
 make lint
 make vulncheck
 make test
+make test-integration
 make build-all
 ```
 
 Do not use `go build` or `go test` directly.
+
+- Before committing, run `make format-check` and `make standards-check`, or use the root `make check-quick` plan.
+- `make test` includes internal tests, checker CLI fixture tests, and migration CLI integration tests. Migration tests run once, with their own disposable Docker TLS databases.
+- `make test-coverage` covers the same test set. It combines package profiles in `coverage.out` without rerunning migration tests.
+- `make test-integration` runs the internal Postgres test against a separate disposable Docker database. It clears caller environment variables except `PATH` and `HOME`, uses no `.env` file, and sets finite Docker, startup, connection, and test waits.
+- For focused checker tests, use `make test-standards TEST_ARGS='-run TestCLIWrapping'`. `make format-check` runs only the check-only formatters.
+
+Read [Go standards and baseline repairs](docs/standards.md) before changing checker rules or baseline entries.
 
 ## OpenAPI document
 
@@ -96,11 +107,13 @@ these startup examples:
 
 - Use `github.com/itsLeonB/ungerr` for typed errors (`UnauthorizedError`, `NotFoundError`, `Unknown`, `Wrap`).
 - Never return raw `errors.New()` from domain services — always use `ungerr`.
+- Wrap library errors with operation-specific context: `ungerr.Wrap(err, "open receipt")` or `fmt.Errorf("open receipt: %w", err)`. `ungerr.Wrap` retains its cause through `ungerr.Unwrap`; this version does not implement standard `errors.Unwrap`.
 
 ### Testing
 
-- Tests use `testify/assert`.
+- Tests use `testify/assert`; the dependency-free standards checker uses standard-library assertions.
 - Test files use same package (e.g., `package middlewares`) with `_test.go` file suffix.
+- Derive test filenames from a non-test source file in the same directory: `foo.go` maps to `foo_test.go` or `foo_<scenario>_test.go`.
 - Use `github.com/vektra/mockery` for generating mocks.
 
 ### Dependencies (key libraries)

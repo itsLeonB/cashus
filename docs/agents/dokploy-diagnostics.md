@@ -94,6 +94,4 @@ deployment status. Keep created resource IDs for cleanup approval.
 
 ## Local checks
 
-Run `make test-scripts`. Tests use fake responses and synthetic credentials;
-they make no cloud calls. No dedicated CI workflow runs these tests. Live API
-compatibility still needs an approved test.
+Run `make check` for the shared changed-path plan, including offline script tests and preview validation. CI uses the same plan. Script tests use fake responses and synthetic credentials in a loopback-only network namespace. Use `make test-scripts` to run that suite without network isolation for local diagnosis. See [root tooling prerequisites](../../README.md#root-level-tooling). Live API compatibility still needs an approved test.

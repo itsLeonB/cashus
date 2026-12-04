@@ -2,32 +2,45 @@ name: Preview tooling checks
 
 on:
   pull_request:
-    paths:
-      - "scripts/**"
-      - "infra/preview/**"
-      - ".github/workflows/preview*.yml"
-      - ".github/actions/setup-preview/**"
-      - "Makefile"
   push:
     branches: [main]
-    paths:
-      - "scripts/**"
-      - "infra/preview/**"
-      - ".github/workflows/preview*.yml"
-      - ".github/actions/setup-preview/**"
-      - "Makefile"
 
 permissions:
   contents: read
 
 jobs:
-  validate-preview-tooling:
-    name: Preview Tooling Validation - Scripts and OpenTofu
+  selection:
     runs-on: ubuntu-24.04
+    outputs:
+      scripts: ${{ steps.plan.outputs.scripts }}
+      preview: ${{ steps.plan.outputs.preview }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/check-plan
+        id: plan
+
+  validate-preview-tooling:
+    name: Preview Tooling Validation - Scripts and OpenTofu
+    needs: selection
+    if: needs.selection.outputs.scripts == 'true' || needs.selection.outputs.preview == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-preview
-      - run: make test-scripts PYTHON=/usr/bin/python3
-      - run: make test-preview
+      - name: Run shared script and preview checks
+        env:
+          PYTHON: /usr/bin/python3
+        run: /usr/bin/python3 scripts/checks.py --ci --scope scripts --scope preview --results .check-results/preview.json
+      - name: Upload verification receipt
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: preview-check-results
+          path: .check-results/preview.json

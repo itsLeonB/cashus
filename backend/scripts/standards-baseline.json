@@ -1,0 +1,891 @@
+[
+  {
+    "file": "cmd/openapi/main.go",
+    "line": 45,
+    "column": 10,
+    "rule": "error-context",
+    "source": "fmt.Errorf(\"failed to indent OpenAPI document: %w\", err)"
+  },
+  {
+    "file": "internal/adapters/auth/admin/user_store.go",
+    "line": 29,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.User{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/admin/user_store.go",
+    "line": 79,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/admin/user_store.go",
+    "line": 86,
+    "column": 2,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/admin/user_store.go",
+    "line": 98,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/oauth_account_store.go",
+    "line": 43,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/oauth_account_store.go",
+    "line": 51,
+    "column": 2,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/refresh_token_store.go",
+    "line": 24,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/refresh_token_store.go",
+    "line": 32,
+    "column": 2,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/refresh_token_store.go",
+    "line": 51,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/refresh_token_store.go",
+    "line": 59,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/refresh_token_store.go",
+    "line": 70,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/refresh_token_store.go",
+    "line": 77,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/reset_token_store.go",
+    "line": 24,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/reset_token_store.go",
+    "line": 33,
+    "column": 2,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/reset_token_store.go",
+    "line": 57,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/reset_token_store.go",
+    "line": 64,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 24,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.Session{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 32,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.Session{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 40,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.Session{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 47,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.Session{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 58,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 65,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 76,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 83,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/session_store.go",
+    "line": 91,
+    "column": 2,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 30,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.User{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 36,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.User{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 95,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.User{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 103,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.User{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 116,
+    "column": 4,
+    "rule": "library-error-wrap",
+    "source": "return authkit.User{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 132,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return authkit.User{}, err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 140,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 147,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 158,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 165,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/auth/user_store.go",
+    "line": 173,
+    "column": 2,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/core/service/queue/nats_client.go",
+    "line": 51,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/adapters/http/huma/auth_error.go",
+    "line": 37,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"auth operation failed\")"
+  },
+  {
+    "file": "internal/adapters/http/huma/status_error_test.go",
+    "line": 1,
+    "column": 1,
+    "rule": "test-filename",
+    "source": "no same-directory source foo.go for foo_test.go or foo_\u003cscenario\u003e_test.go"
+  },
+  {
+    "file": "internal/adapters/http/routes/smoke_registration_test.go",
+    "line": 1,
+    "column": 1,
+    "rule": "test-filename",
+    "source": "no same-directory source foo.go for foo_test.go or foo_\u003cscenario\u003e_test.go"
+  },
+  {
+    "file": "internal/adapters/http/routes/test_routes.go",
+    "line": 49,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(http.ErrNoCookie, \"no cookie\")"
+  },
+  {
+    "file": "internal/adapters/repository/debt_transaction_repository.go",
+    "line": 50,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/debt_transaction_repository.go",
+    "line": 94,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/debt_transaction_repository.go",
+    "line": 123,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/debt_transaction_repository.go",
+    "line": 132,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/debt_transaction_repository.go",
+    "line": 138,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/expense_bill_repository.go",
+    "line": 43,
+    "column": 13,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/expense_item_repository.go",
+    "line": 47,
+    "column": 11,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/expense_item_repository.go",
+    "line": 77,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/expense_item_repository.go",
+    "line": 102,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_balance_repository.go",
+    "line": 44,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_balance_repository.go",
+    "line": 68,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_repository.go",
+    "line": 37,
+    "column": 30,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataInsert)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_repository.go",
+    "line": 74,
+    "column": 30,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_repository.go",
+    "line": 102,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_repository.go",
+    "line": 147,
+    "column": 30,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_repository.go",
+    "line": 171,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_repository.go",
+    "line": 191,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_request_repository.go",
+    "line": 39,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/friendship_request_repository.go",
+    "line": 44,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 47,
+    "column": 35,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 74,
+    "column": 11,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 111,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 116,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 121,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 140,
+    "column": 11,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 166,
+    "column": 11,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 181,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 253,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/group_expense_repository.go",
+    "line": 280,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/monetization/plan_version_repository.go",
+    "line": 42,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/monetization/subscription_repository.go",
+    "line": 38,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/monetization/subscription_repository.go",
+    "line": 67,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/notification_repository.go",
+    "line": 41,
+    "column": 33,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataInsert)"
+  },
+  {
+    "file": "internal/adapters/repository/notification_repository.go",
+    "line": 65,
+    "column": 35,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataInsert)"
+  },
+  {
+    "file": "internal/adapters/repository/notification_repository.go",
+    "line": 88,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/notification_repository.go",
+    "line": 107,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/notification_repository.go",
+    "line": 126,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/notification_repository.go",
+    "line": 146,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/notification_repository.go",
+    "line": 173,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataInsert)"
+  },
+  {
+    "file": "internal/adapters/repository/other_fee_repository.go",
+    "line": 47,
+    "column": 11,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/other_fee_repository.go",
+    "line": 77,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/other_fee_repository.go",
+    "line": 100,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/profile_repository.go",
+    "line": 47,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error deleting data\")"
+  },
+  {
+    "file": "internal/adapters/repository/profile_repository.go",
+    "line": 68,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/profile_repository.go",
+    "line": 87,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/profile_repository.go",
+    "line": 110,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/profile_transfer_method_repository.go",
+    "line": 39,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataUpdate)"
+  },
+  {
+    "file": "internal/adapters/repository/repoint_helper.go",
+    "line": 21,
+    "column": 16,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/repository/user_repository.go",
+    "line": 34,
+    "column": 15,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
+  },
+  {
+    "file": "internal/adapters/worker/subscriber/subscribers.go",
+    "line": 49,
+    "column": 16,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error creating consumer for \"+q.name)"
+  },
+  {
+    "file": "internal/adapters/worker/subscriber/subscribers.go",
+    "line": 55,
+    "column": 16,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error starting consume for \"+q.name)"
+  },
+  {
+    "file": "internal/core/config/admin/config.go",
+    "line": 34,
+    "column": 2,
+    "rule": "library-error-wrap",
+    "source": "return cfg, err"
+  },
+  {
+    "file": "internal/core/config/oauth_provider_config.go",
+    "line": 18,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return OAuthProviders{}, err"
+  },
+  {
+    "file": "internal/core/otel/otel.go",
+    "line": 38,
+    "column": 11,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error shutting down otel resources\")"
+  },
+  {
+    "file": "internal/core/service/storage/image_service.go",
+    "line": 87,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"struct validation failed\")"
+  },
+  {
+    "file": "internal/core/service/storage/storage_repository.go",
+    "line": 39,
+    "column": 15,
+    "rule": "error-chain",
+    "source": "ungerr.Unknownf(\"failed to create GCS client: %v\", err)"
+  },
+  {
+    "file": "internal/domain/service/captcha_service.go",
+    "line": 47,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"captcha verification failed\")"
+  },
+  {
+    "file": "internal/domain/service/captcha_service.go",
+    "line": 53,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"captcha verification failed\")"
+  },
+  {
+    "file": "internal/domain/service/captcha_service.go",
+    "line": 58,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(fmt.Errorf(\"unexpected status code: %d\", resp.StatusCode), \"captcha verification failed\")"
+  },
+  {
+    "file": "internal/domain/service/captcha_service.go",
+    "line": 65,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"captcha response decode failed\")"
+  },
+  {
+    "file": "internal/domain/service/debt_service.go",
+    "line": 377,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return entity.Notification{}, err"
+  },
+  {
+    "file": "internal/domain/service/debt_service.go",
+    "line": 390,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return entity.Notification{}, err"
+  },
+  {
+    "file": "internal/domain/service/debt_service.go",
+    "line": 405,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return entity.Notification{}, err"
+  },
+  {
+    "file": "internal/domain/service/friendship_service.go",
+    "line": 246,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return entity.Notification{}, err"
+  },
+  {
+    "file": "internal/domain/service/friendship_service.go",
+    "line": 251,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return entity.Notification{}, err"
+  },
+  {
+    "file": "internal/domain/service/group_expense_service.go",
+    "line": 687,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return nil, err"
+  },
+  {
+    "file": "internal/domain/service/push_notification_service.go",
+    "line": 161,
+    "column": 3,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/endpoint/list_endpoint_test.go",
+    "line": 1,
+    "column": 1,
+    "rule": "test-filename",
+    "source": "no same-directory source foo.go for foo_test.go or foo_\u003cscenario\u003e_test.go"
+  },
+  {
+    "file": "internal/endpoint/no_body_endpoint_test.go",
+    "line": 1,
+    "column": 1,
+    "rule": "test-filename",
+    "source": "no same-directory source foo.go for foo_test.go or foo_\u003cscenario\u003e_test.go"
+  },
+  {
+    "file": "internal/endpoint/redirect_endpoint_test.go",
+    "line": 1,
+    "column": 1,
+    "rule": "test-filename",
+    "source": "no same-directory source foo.go for foo_test.go or foo_\u003cscenario\u003e_test.go"
+  },
+  {
+    "file": "internal/provider/auth_cookie_provider.go",
+    "line": 34,
+    "column": 21,
+    "rule": "error-context",
+    "source": "fmt.Errorf(\"invalid previous cookie domain %q: %w\", domain, err)"
+  },
+  {
+    "file": "internal/provider/auth_hooks.go",
+    "line": 26,
+    "column": 5,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/provider/auth_hooks.go",
+    "line": 36,
+    "column": 5,
+    "rule": "library-error-wrap",
+    "source": "return err"
+  },
+  {
+    "file": "internal/provider/auth_hooks.go",
+    "line": 47,
+    "column": 5,
+    "rule": "library-error-wrap",
+    "source": "return nil, err"
+  },
+  {
+    "file": "internal/provider/auth_hooks.go",
+    "line": 51,
+    "column": 5,
+    "rule": "library-error-wrap",
+    "source": "return nil, err"
+  },
+  {
+    "file": "internal/provider/core_service_provider.go",
+    "line": 106,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error shutting down OCR client\")"
+  },
+  {
+    "file": "internal/provider/core_service_provider.go",
+    "line": 137,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error draining NATS connection\")"
+  },
+  {
+    "file": "internal/provider/core_service_provider.go",
+    "line": 160,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error shutting down state store\")"
+  },
+  {
+    "file": "internal/provider/core_service_provider.go",
+    "line": 174,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error shutting down task queue\")"
+  },
+  {
+    "file": "internal/provider/core_service_provider.go",
+    "line": 200,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error shutting down state store\")"
+  },
+  {
+    "file": "internal/provider/core_service_provider.go",
+    "line": 213,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error shutting down task queue\")"
+  },
+  {
+    "file": "internal/provider/core_service_provider.go",
+    "line": 226,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(err, \"error shutting down langfuse client\")"
+  },
+  {
+    "file": "internal/provider/datasource/sql_data_source.go",
+    "line": 39,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(e, \"error obtaining sql.DB instance\")"
+  },
+  {
+    "file": "internal/provider/datasource/sql_data_source.go",
+    "line": 48,
+    "column": 10,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(e, \"error pinging SQL DB\")"
+  },
+  {
+    "file": "internal/provider/service_provider.go",
+    "line": 153,
+    "column": 17,
+    "rule": "error-context",
+    "source": "ungerr.Wrap(e, \"error shutting down session cache after authkit construction failure\")"
+  }
+]

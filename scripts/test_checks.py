@@ -1,0 +1,443 @@
+"""Exercise the shared check CLI and installed hook boundaries in disposable repos."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[1]
+
+
+class CheckPlanTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "scripts").mkdir()
+        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh"):
+            path = SOURCE / "scripts" / name
+            if path.exists():
+                shutil.copy(path, self.root / "scripts" / name)
+        self.git("init", "-q")
+        self.git("config", "user.email", "checks@example.test")
+        self.git("config", "user.name", "Check Tests")
+        shutil.copy(SOURCE / "Makefile", self.root / "Makefile")
+        self.git("add", "scripts", "Makefile")
+        self.commit("README.md", "base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True)
+
+    def commit(self, path, content):
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content)
+        self.git("add", path)
+        self.git("commit", "-qm", "fixture")
+
+    def cli(self, *args, input=None, env=None, timeout=15):
+        return subprocess.run([sys.executable, "scripts/checks.py", *args], cwd=self.root,
+                              env={**os.environ, **(env or {})},
+                              input=input, text=True, capture_output=True, timeout=timeout)
+
+    def plan(self, *args):
+        result = self.cli("--plan", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def selected_scopes(self, plan):
+        return {check["scope"] for check in plan["checks"] if check["selected"]}
+
+    def test_documentation_does_not_select_builds(self):
+        self.commit("docs/usage.md", "guide")
+        plan = self.plan("--base", self.base)
+        self.assertEqual(self.selected_scopes(plan), set())
+        self.assertTrue(all(not c["selected"] for c in plan["checks"]))
+
+    def test_mixed_migration_and_frontend_changes_select_both(self):
+        self.commit("backend/cmd/migrate/main_integration_test.go", "fixture")
+        self.commit("frontend/src/app.ts", "fixture")
+        plan = self.plan("--base", self.base)
+        self.assertEqual(self.selected_scopes(plan), {"backend", "frontend"})
+        selected = {c["id"] for c in plan["checks"] if c["selected"]}
+        self.assertIn("backend-tests", selected)
+        self.assertIn("frontend-lint", selected)
+        self.assertIn("frontend-tests", selected)
+
+    def test_frontend_plan_only_invokes_defined_package_scripts(self):
+        package = json.loads((SOURCE / "frontend/package.json").read_text())
+        plan = self.plan("--all", "--scope", "frontend")
+        for check in plan["checks"]:
+            if not check["selected"] or check["command"][:2] != ["bun", "run"]:
+                continue
+            command = check["command"][2]
+            with self.subTest(check=check["id"]):
+                self.assertTrue(command in package["scripts"] or
+                                (SOURCE / "frontend" / command).is_file(),
+                                f"undefined frontend command: {command}")
+
+    def test_shared_configuration_and_root_tools_select_intended_scopes(self):
+        for path, expected in (
+            ("Makefile", {"backend", "frontend", "scripts", "preview"}),
+            ("scripts/checks.json", {"backend", "frontend", "scripts", "preview"}),
+            ("scripts/preview.py", {"scripts", "preview"}),
+            ("infra/preview/versions.tf", {"scripts", "preview"}),
+            ("frontend/tsconfig.app.json", {"frontend"}),
+            ("backend/.golangci.yml", {"backend"}),
+            (".github/workflows/backend-ci.yml", {"backend", "scripts"}),
+            ("unknown-shared.conf", {"backend", "frontend", "scripts", "preview"}),
+        ):
+            with self.subTest(path=path):
+                # Use a fresh commit range without replacing the runnable policy file.
+                self.commit(path if path != "scripts/checks.json" else "scripts/git-pre-push.sh", "fixture")
+                plan = self.plan("--base", "HEAD~1")
+                self.assertEqual(self.selected_scopes(plan), expected)
+
+    def test_shared_ci_action_selects_all_scopes_across_entrypoints(self):
+        path = ".github/actions/check-plan/action.yml"
+        target = self.root / path
+        target.parent.mkdir(parents=True)
+        target.write_text("shared action fixture")
+        self.git("add", path)
+        staged = self.plan("--staged")
+        self.git("commit", "-qm", "change shared CI plan")
+        head = self.git("rev-parse", "HEAD").strip()
+        local = self.plan("--base", self.base)
+        pushed = self.cli("--plan", "--pre-push",
+                          input=f"refs/heads/test {head} refs/heads/test {self.base}\n")
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        event = self.root / ".git/event.json"
+        event.write_text(json.dumps({"before": self.base}))
+        ci = self.cli("--plan", "--ci", env={"GITHUB_EVENT_PATH": str(event)})
+        self.assertEqual(ci.returncode, 0, ci.stderr)
+        for entrypoint, plan in (("local", local), ("staged", staged),
+                                 ("pre-push", json.loads(pushed.stdout)),
+                                 ("CI", json.loads(ci.stdout))):
+            with self.subTest(entrypoint=entrypoint):
+                self.assertEqual(self.selected_scopes(plan), {"backend", "frontend", "scripts", "preview"})
+                self.assertEqual(plan["checks"], local["checks"])
+
+    def test_deletions_and_cross_scope_renames_keep_both_sides(self):
+        self.commit("backend/old.go", "old")
+        base = self.git("rev-parse", "HEAD").strip()
+        (self.root / "frontend").mkdir()
+        self.git("mv", "backend/old.go", "frontend/new.ts")
+        self.git("commit", "-qm", "rename")
+        self.assertEqual(self.selected_scopes(self.plan("--base", base)), {"backend", "frontend"})
+        self.git("rm", "frontend/new.ts")
+        self.git("commit", "-qm", "delete")
+        self.assertEqual(self.selected_scopes(self.plan("--base", "HEAD~1")), {"frontend"})
+
+    def test_first_push_checks_every_scope_and_branch_deletion_checks_none(self):
+        head = self.git("rev-parse", "HEAD").strip()
+        zero = "0" * 40
+        first = self.cli("--plan", "--pre-push", input=f"refs/heads/new {head} refs/heads/new {zero}\n")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(self.selected_scopes(json.loads(first.stdout)), {"backend", "frontend", "scripts", "preview"})
+        deletion = self.cli("--plan", "--pre-push", input=f"refs/heads/old {zero} refs/heads/old {head}\n")
+        self.assertEqual(deletion.returncode, 0, deletion.stderr)
+        self.assertEqual(self.selected_scopes(json.loads(deletion.stdout)), set())
+        self.assertNotEqual(self.cli("--pre-push", input="bad input\n").returncode, 0)
+
+    def test_deletion_only_push_allows_unrelated_dirty_files(self):
+        self.commit("backend/model.go", "committed")
+        head = self.git("rev-parse", "HEAD").strip()
+        (self.root / "backend/model.go").write_text("unrelated local edit")
+        zero = "0" * 40
+        deletion = f"refs/heads/old {zero} refs/heads/old {head}\n"
+        result = self.cli("--pre-push", input=deletion)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("RUN ", result.stdout)
+        update = f"refs/heads/test {head} refs/heads/test {self.base}\n"
+        for refs in (update, deletion + update):
+            with self.subTest(refs=refs):
+                result = self.cli("--pre-push", input=refs)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("pre-push requires a clean worktree", result.stderr)
+
+    def test_local_staged_push_and_ci_selection_match(self):
+        self.commit("backend/model.go", "fixture")
+        head = self.git("rev-parse", "HEAD").strip()
+        local = self.plan("--base", self.base)
+        pushed = self.cli("--plan", "--pre-push", input=f"refs/heads/test {head} refs/heads/test {self.base}\n")
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertEqual(local["checks"], json.loads(pushed.stdout)["checks"])
+        output = self.root / ".git/ci-output"
+        ci = self.plan("--base", self.base, "--github-output", str(output))
+        self.assertEqual(local["checks"], ci["checks"])
+        event = self.root / ".git/event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": self.base}}}))
+        actual_ci = self.cli("--ci", "--plan", env={"GITHUB_EVENT_PATH": str(event)})
+        self.assertEqual(actual_ci.returncode, 0, actual_ci.stderr)
+        self.assertEqual(local["checks"], json.loads(actual_ci.stdout)["checks"])
+        self.assertIn("backend=true", output.read_text())
+        self.assertIn("frontend=false", output.read_text())
+        (self.root / "backend/model.go").write_text("staged")
+        self.git("add", "backend/model.go")
+        staged = self.plan("--staged", "--phase", "quick")
+        self.assertEqual({c["id"] for c in staged["checks"] if c["selected"]},
+                         {"backend-format", "backend-standards", "backend-lint"})
+
+    def fake_commands(self, failed=None):
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        for check in policy["checks"]:
+            check.pop("cwd", None)
+            check["command"] = [sys.executable, "-c", "import sys; sys.exit(%d)" % (9 if check["id"] == failed else 0)]
+        path.write_text(json.dumps(policy))
+        self.git("add", "scripts/checks.json")
+        self.git("commit", "-qm", "fake executable tool boundary")
+
+    def test_failures_record_pass_fail_skip_and_block_the_push(self):
+        self.fake_commands("backend-standards")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.commit("backend/model.go", "fixture")
+        results = self.root / ".git/check-results.json"
+        result = self.cli("--base", base, "--phase", "quick", "--results", str(results))
+        self.assertEqual(result.returncode, 1)
+        receipt = json.loads(results.read_text())
+        states = {c["id"]: c["status"] for c in receipt["checks"]}
+        self.assertEqual(states["backend-format"], "passed")
+        self.assertEqual(states["backend-standards"], "failed")
+        self.assertEqual(states["frontend-lint"], "skipped")
+        self.assertEqual(receipt["sha"], self.git("rev-parse", "HEAD").strip())
+        self.assertTrue(receipt["inputs_unchanged"])
+        head = receipt["sha"]
+        hook = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
+                              env={**os.environ, "PYTHON": sys.executable},
+                              input=f"refs/heads/test {head} refs/heads/test {base}\n",
+                              text=True, capture_output=True, timeout=15)
+        self.assertEqual(hook.returncode, 1, hook.stdout + hook.stderr)
+        self.assertIn("FAILED backend-standards", hook.stdout)
+        event = self.root / ".git/event.json"
+        event.write_text(json.dumps({"before": base}))
+        ci = self.cli("--ci", "--phase", "quick", env={"GITHUB_EVENT_PATH": str(event)})
+        self.assertEqual(ci.returncode, 1, ci.stdout + ci.stderr)
+        self.assertIn("FAILED backend-standards", ci.stdout)
+        local_make = subprocess.run(["make", "check-quick", f"PYTHON={sys.executable}",
+                                     f"CHECK_ARGS=--base {base}"], cwd=self.root,
+                                    capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(local_make.returncode, 0)
+        self.assertIn("FAILED backend-standards", local_make.stdout)
+
+    def test_precommit_runs_only_quick_checks_and_rejects_unstaged_versions(self):
+        self.fake_commands()
+        self.commit("backend/model.go", "old")
+        (self.root / "backend/model.go").write_text("staged")
+        self.git("add", "backend/model.go")
+        env = {**os.environ, "PYTHON": sys.executable}
+        hook = subprocess.run(["sh", "scripts/git-pre-commit.sh"], cwd=self.root,
+                              env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(hook.returncode, 0, hook.stderr)
+        self.assertIn("PASSED backend-format", hook.stdout)
+        self.assertIn("SKIPPED backend-tests", hook.stdout)
+        (self.root / "backend/model.go").write_text("unstaged")
+        result = self.cli("--staged", "--phase", "quick")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unstaged", result.stderr)
+
+    def test_missing_executable_and_timeout_fail_without_hiding_other_results(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = ["/no/such/check-tool"]
+        policy["checks"][1]["command"] = [sys.executable, "-c", "import time; time.sleep(5)"]
+        policy["checks"][1]["timeout"] = 0.05
+        path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--scope", "backend", "--phase", "quick")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAILED backend-format", result.stdout)
+        self.assertIn("FAILED backend-standards", result.stdout)
+
+    def test_timeout_allows_cleanup_and_still_reports_failure(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c", """
+import signal
+import sys
+import time
+from pathlib import Path
+def cleanup(*_args):
+    time.sleep(0.1)
+    Path('.git/cleaned').write_text('done')
+    sys.exit(0)
+signal.signal(signal.SIGTERM, cleanup)
+time.sleep(60)
+"""]
+        policy["checks"][0]["timeout"] = 0.5
+        path.write_text(json.dumps(policy))
+        receipt = self.root / ".git/timeout.json"
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue((self.root / ".git/cleaned").exists(), "check cleanup did not run")
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
+
+    def test_timeout_kills_a_check_that_ignores_termination(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"]
+        policy["checks"][0]["timeout"] = 0.5
+        path.write_text(json.dumps(policy))
+        receipt = self.root / ".git/timeout.json"
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt), timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
+        self.assertGreaterEqual(check["seconds"], 20)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "descendant state verification requires Linux /proc")
+    def test_timeout_kills_descendant_after_leader_exits(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        child = """
+import os
+from pathlib import Path
+import signal
+import time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path('.git/descendant.pid').write_text(str(os.getpid()))
+time.sleep(60)
+"""
+        policy["checks"][0]["command"] = [sys.executable, "-c", f"""
+from pathlib import Path
+import subprocess
+import sys
+import time
+subprocess.Popen([sys.executable, '-c', {child!r}],
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+while not Path('.git/descendant.pid').exists():
+    time.sleep(0.01)
+time.sleep(60)
+"""]
+        policy["checks"][0]["timeout"] = 1
+        path.write_text(json.dumps(policy))
+        pidfile = self.root / ".git/descendant.pid"
+        def cleanup():
+            if pidfile.exists():
+                try:
+                    os.kill(int(pidfile.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.addCleanup(cleanup)
+        receipt = self.root / ".git/timeout.json"
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt), timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(pidfile.exists(), "descendant did not start")
+        try:
+            state = Path(f"/proc/{int(pidfile.read_text())}/stat").read_text().split()[2]
+        except FileNotFoundError:
+            state = None
+        self.assertIn(state, (None, "Z", "X"), "descendant still runs after timeout")
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
+        self.assertGreaterEqual(check["seconds"], 20)
+
+    def test_prepush_rejects_changes_during_initial_fingerprint(self):
+        self.fake_commands()
+        self.commit("backend/model.go", "committed")
+        head = self.git("rev-parse", "HEAD").strip()
+        marker = self.root / ".git/change-during-fingerprint"
+        marker.touch()
+        directory = self.root / ".git/fake-bin"
+        directory.mkdir()
+        real_git = shutil.which("git")
+        wrapper = directory / "git"
+        wrapper.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import sys
+marker = Path('.git/change-during-fingerprint')
+if sys.argv[1:2] == ['ls-files'] and marker.exists():
+    Path('backend/model.go').write_text('changed during fingerprint')
+    marker.unlink()
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+""")
+        wrapper.chmod(0o755)
+        result = self.cli("--pre-push", "--phase", "quick",
+                          input=f"refs/heads/test {head} refs/heads/test {self.base}\n",
+                          env={"PATH": str(directory) + os.pathsep + os.environ["PATH"]})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pre-push requires a clean worktree", result.stderr)
+        self.assertNotIn("RUN ", result.stdout)
+        # Local runs still allow the same dirty worktree.
+        local = self.cli("--all", "--phase", "quick")
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+
+    def test_changed_inputs_invalidate_a_receipt(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c", "from pathlib import Path; Path('new-input.conf').write_text('changed')"]
+        path.write_text(json.dumps(policy))
+        receipt = self.root / ".git/receipt.json"
+        result = self.cli("--all", "--scope", "backend", "--phase", "quick", "--results", str(receipt))
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(json.loads(receipt.read_text())["inputs_unchanged"])
+        self.assertIn("inputs changed", result.stderr)
+
+    def test_ci_configuration_keeps_all_entrypoints_on_the_same_plan(self):
+        action = (SOURCE / ".github/actions/check-plan/action.yml").read_text()
+        self.assertIn("scripts/checks.py --ci --plan", action)
+        for workflow, scope in (("backend", "backend"), ("frontend", "frontend"), ("preview", "scripts")):
+            text = (SOURCE / f".github/workflows/{workflow}-ci.yml").read_text()
+            with self.subTest(workflow=workflow):
+                self.assertIn("./.github/actions/check-plan", text)
+                self.assertIn(f"scripts/checks.py --ci --scope {scope}", text)
+                self.assertNotIn("    paths:", text)  # No second changed-path policy.
+                self.assertIn("fetch-depth: 0", text)
+                self.assertIn("ubuntu-24.04", text)  # /usr/bin/python3 is 3.12+.
+                self.assertIn("--results .check-results/", text)
+        pins = (SOURCE / "infra/preview/versions.tf").read_text()
+        setup = (SOURCE / ".github/actions/setup-preview/action.yml").read_text()
+        import re
+        version = re.search(r'required_version\s*=\s*"= ([^"]+)"', pins).group(1)
+        self.assertIn(f"/v{version}/tofu_{version}_linux_amd64.zip", setup)
+        policy = json.loads((SOURCE / "scripts/checks.json").read_text())
+        scripts = next(c for c in policy["checks"] if c["id"] == "scripts-tests")
+        self.assertEqual(scripts["command"], ["sh", "scripts/test-scripts-offline.sh"])
+
+
+class OfflineNetworkingTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("CASHUS_OFFLINE_TESTS") == "1", "requires the offline network namespace")
+    def test_external_fetch_fails_but_loopback_http_works(self):
+        import http.server
+        import socket
+        import threading
+        import urllib.error
+        import urllib.request
+        self.assertEqual({name for _, name in socket.if_nameindex()}, {"lo"})
+        # Disable proxies so the proof checks the namespace, not a proxy configuration.
+        client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with self.assertRaises(urllib.error.URLError):
+            client.open("http://198.51.100.1/offline-proof", timeout=1)
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"loopback-ok")
+            def log_message(self, *_args):
+                pass
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                with client.open(f"http://127.0.0.1:{server.server_port}/", timeout=2) as response:
+                    self.assertEqual(response.read(), b"loopback-ok")
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
+
+
+if __name__ == "__main__":
+    unittest.main()

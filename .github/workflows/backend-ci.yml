@@ -1,63 +1,58 @@
-name: CI
+name: Backend checks
 
 on:
   push:
     branches: [main]
-    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
   pull_request:
     branches: [main, dev]
-    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
 
 permissions:
   contents: read
   security-events: write
   actions: read
 
-defaults:
-  run:
-    working-directory: backend
-
 jobs:
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: cashus_test
-          POSTGRES_PASSWORD: cashus_test
-          POSTGRES_DB: cashus_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U cashus_test -d cashus_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      SPLIT_REMINDER_TEST_DSN: "host=localhost port=5432 user=cashus_test password=cashus_test dbname=cashus_test sslmode=disable"
-
+  selection:
+    runs-on: ubuntu-24.04
+    outputs:
+      backend: ${{ steps.plan.outputs.backend }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup Go with cache
-        uses: ./.github/actions/setup-go
+      - uses: actions/checkout@v7
         with:
-          go-version-file: "backend/go.mod"
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/check-plan
+        id: plan
+
+  verify:
+    name: Backend verification
+    needs: selection
+    if: needs.selection.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version-file: backend/go.mod
           working-directory: backend
-
-      - name: Verify dependencies
+      - name: Install check tools
         run: |
-          go mod verify
-
-      - name: Run tests
-        env:
-          GOFLAGS: -tags=integration
-        run: make test-coverage
-
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+          go install github.com/securego/gosec/v2/cmd/gosec@latest
+      - name: Run shared backend checks
+        run: /usr/bin/python3 scripts/checks.py --ci --scope backend --results .check-results/backend.json
+      - name: Upload verification receipt
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-check-results
+          path: .check-results/backend.json
       - name: Upload coverage to Codecov
+        if: always() && hashFiles('backend/coverage.out') != ''
         uses: codecov/codecov-action@v7
         with:
           file: ./backend/coverage.out
@@ -66,114 +61,15 @@ jobs:
           verbose: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-  lint:
-    name: Lint
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup Go with cache
-        uses: ./.github/actions/setup-go
-        with:
-          go-version-file: "backend/go.mod"
-          working-directory: backend
-
-      - name: Run go vet
-        run: go vet ./...
-
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: latest
-          args: --timeout=5m
-          working-directory: backend
-
-  build:
-    name: Build
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup Go with cache
-        uses: ./.github/actions/setup-go
-        with:
-          go-version-file: "backend/go.mod"
-          working-directory: backend
-
-      - name: Build
-        run: make build-all
-
-  vulncheck:
-    name: Vulnerability Check
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup Go with cache
-        uses: ./.github/actions/setup-go
-        with:
-          go-version-file: "backend/go.mod"
-          working-directory: backend
-
-      - name: Run govulncheck
-        run: make vulncheck
-
-  openapi-drift:
-    name: OpenAPI Document Drift Check
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup Go with cache
-        uses: ./.github/actions/setup-go
-        with:
-          go-version-file: "backend/go.mod"
-          working-directory: backend
-
-      - name: Verify openapi.json is up to date
-        run: make openapi-check
-
-  security:
-    name: Security Scan
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup Go with cache
-        uses: ./.github/actions/setup-go
-        with:
-          go-version-file: "backend/go.mod"
-          working-directory: backend
-
-      - name: Install and Run Gosec
-        run: |
-          # Install gosec using go install with correct repository
-          go install github.com/securego/gosec/v2/cmd/gosec@latest
-          # Run gosec and create SARIF output
-          $(go env GOPATH)/bin/gosec -fmt sarif -out results.sarif -exclude-dir=gen ./... || true
-          # Ensure the SARIF file exists even if gosec finds issues
-          if [ ! -f results.sarif ]; then
-            echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"gosec","version":"unknown"}},"results":[]}]}' > results.sarif
-          fi
-
-      - name: Upload SARIF file
+      - name: Upload Gosec SARIF
+        if: always() && hashFiles('backend/results.sarif') != ''
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: backend/results.sarif
-        if: always() && hashFiles('backend/results.sarif') != ''
 
   image-scan:
+    needs: selection
+    if: needs.selection.outputs.backend == 'true'
     name: Image Scan (${{ matrix.name }})
     runs-on: ubuntu-latest
 
@@ -225,6 +121,8 @@ jobs:
         if: always() && hashFiles(format('trivy-{0}.sarif', matrix.name)) != ''
 
   codeql:
+    needs: selection
+    if: needs.selection.outputs.backend == 'true'
     name: CodeQL
     runs-on: ubuntu-latest
 

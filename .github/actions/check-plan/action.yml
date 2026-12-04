@@ -1,0 +1,21 @@
+name: Select shared checks
+description: Use the same changed-path plan as local checks and Git hooks
+outputs:
+  backend:
+    value: ${{ steps.plan.outputs.backend }}
+    description: Backend checks selected
+  frontend:
+    value: ${{ steps.plan.outputs.frontend }}
+    description: Frontend checks selected
+  scripts:
+    value: ${{ steps.plan.outputs.scripts }}
+    description: Offline script checks selected
+  preview:
+    value: ${{ steps.plan.outputs.preview }}
+    description: Preview validation selected
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      run: /usr/bin/python3 scripts/checks.py --ci --plan --github-output "$GITHUB_OUTPUT"

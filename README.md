@@ -31,7 +31,7 @@ For Python alone, run `make setup-python`. It installs uv from `.uv-version` int
 
 Use `scripts/python.sh scripts/your_script.py` for root Python scripts. Make, Git hooks, CI, child checks, and preview lifecycle hooks use this selector. It rejects other uv versions and never downloads Python or packages during normal commands. Missing tools fail with a setup command; host Python and `PYTHON` overrides cannot change the runtime. Standard-library scripts need no virtual environment or package install.
 
-Install Go, Bun, Docker, OpenSSL, curl, unzip, and sha256sum before setup. The OpenTofu installer supports Linux x86_64 and verifies the pinned release checksum in `scripts/setup-tools.sh`. For other platforms, install the release from `infra/preview/versions.tf` in `.tools/bin`.
+Install Go, Bun, Docker, OpenSSL, curl, unzip, sha256sum, and timeout before setup. The OpenTofu installer supports Linux x86_64 and verifies the pinned release checksum in `scripts/setup-tools.sh`. For other platforms, install the release from `infra/preview/versions.tf` in `.tools/bin`.
 
 The installers put `golangci-lint`, `gosec`, and OpenTofu in ignored `.tools/bin`; checks call those paths directly. Selected checks declare nested tool prerequisites in `scripts/checks.json`. The runner reports missing executables before running any check. Plan-only commands do not require those tools. Setup and provider installation remain outside the script suite, which needs no sudo.
 
@@ -63,7 +63,7 @@ Successful and skipped checks stay silent. Failed checks print their output, com
 
 Reinstall hooks with `make install-git-hooks` after updating them. Every `git push` hook saves its commit SHA, check receipt, failed-check logs, and hook exit code under the Git directory returned by `git rev-parse --git-path check-results`. Successful checks stay silent; failed-check logs use private file permissions.
 
-Use `make push`, or `scripts/push.sh` with normal Git push arguments, to also save Git’s exit code in the same attempt directory. Hook exit `0` followed by a nonzero Git exit separates a transport failure from failed checks. The wrapper does not change remotes, authentication, or hook execution. Bootstrap failures still save the SHA and hook exit code, even when the Python runner cannot start.
+Use `make push`, or `scripts/push.sh` with normal Git push arguments, to also save Git’s exit code. Each hook call gets its own `hook.*` directory under that push attempt, so multiple push URLs retain every result. When all hook exits are `0`, a nonzero Git exit indicates a Git/push failure rather than failed checks. The wrapper does not change remotes, authentication, or hook execution. Bootstrap failures still save the SHA and hook exit code, even when the Python runner cannot start.
 
 ### Unused frontend code
 

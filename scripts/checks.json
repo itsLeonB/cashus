@@ -13,7 +13,7 @@
     {"id": "backend-dependencies", "scope": "backend", "phase": "full", "command": ["go", "-C", "backend", "mod", "verify"], "timeout": 180},
     {"id": "backend-lint", "scope": "backend", "phase": "quick", "command": ["make", "-C", "backend", "lint"], "requires": ["go",".tools/bin/golangci-lint"], "timeout": 600},
     {"id": "backend-tests", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "test-coverage"], "requires": ["go","docker"], "timeout": 1200},
-    {"id": "backend-integration", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "test-integration"], "requires": ["go","docker","bash"], "timeout": 600},
+    {"id": "backend-integration", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "test-integration"], "requires": ["go","docker","bash","timeout"], "timeout": 600},
     {"id": "backend-build", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "build-all"], "requires": ["go"], "timeout": 600},
     {"id": "backend-vulnerabilities", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "vulncheck"], "requires": ["go"], "timeout": 600},
     {"id": "backend-openapi", "scope": "backend", "phase": "full", "command": ["make", "-C", "backend", "openapi-check"], "requires": ["go"], "timeout": 180},

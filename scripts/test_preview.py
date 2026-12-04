@@ -75,8 +75,7 @@ class PreviewCLITest(unittest.TestCase):
                 shutil.copyfile(SCRIPT.with_name(name), root / "scripts" / name)
             record = root / "calls.jsonl"
             binary = root / "tofu"
-            binary.write_text('''#!/usr/bin/python3
-import json, os, pathlib, sys
+            binary.write_text(f"#!{sys.executable}\n" + '''import json, os, pathlib, sys
 args = sys.argv[1:]
 if args and args[0].startswith("-chdir="): args.pop(0)
 command = args[0]
@@ -187,8 +186,7 @@ class RoutingBranchTest(unittest.TestCase):
             root = Path(directory)
             binary = root / "git"
             record = root / "calls.jsonl"
-            binary.write_text('''#!/usr/bin/python3
-import json, os, sys
+            binary.write_text(f"#!{sys.executable}\n" + '''import json, os, sys
 with open(os.environ["PREVIEW_TEST_GIT_RECORD"], "a") as f: f.write(json.dumps(sys.argv[1:])+"\\n")
 if os.environ.get("PREVIEW_TEST_GIT_FAIL"): sys.exit(1)
 if sys.argv[1] == "fetch": sys.exit(0)

@@ -19,15 +19,19 @@ class CheckPlanTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / "scripts").mkdir()
-        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh"):
+        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh", "python.sh"):
             path = SOURCE / "scripts" / name
             if path.exists():
                 shutil.copy(path, self.root / "scripts" / name)
+        for name in (".python-version", ".uv-version"):
+            shutil.copy(SOURCE / name, self.root / name)
+        (self.root / ".tools").symlink_to(SOURCE / ".tools", target_is_directory=True)
         self.git("init", "-q")
+        (self.root / ".git/info/exclude").write_text(".tools\n")
         self.git("config", "user.email", "checks@example.test")
         self.git("config", "user.name", "Check Tests")
         shutil.copy(SOURCE / "Makefile", self.root / "Makefile")
-        self.git("add", "scripts", "Makefile")
+        self.git("add", "scripts", "Makefile", ".python-version", ".uv-version")
         self.commit("README.md", "base")
         self.base = self.git("rev-parse", "HEAD").strip()
 
@@ -86,6 +90,7 @@ class CheckPlanTest(unittest.TestCase):
         for path, expected in (
             ("Makefile", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/checks.json", {"backend", "frontend", "scripts", "preview"}),
+            (".github/actions/setup-python/action.yml", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/preview.py", {"scripts", "preview"}),
             ("infra/preview/versions.tf", {"scripts", "preview"}),
             ("frontend/tsconfig.app.json", {"frontend"}),
@@ -194,6 +199,33 @@ class CheckPlanTest(unittest.TestCase):
         self.git("add", "scripts/checks.json")
         self.git("commit", "-qm", "fake executable tool boundary")
 
+    def test_success_is_silent_even_when_a_check_writes_to_stderr(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import sys; print('successful stdout'); print('successful stderr', file=sys.stderr)"]
+        path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--check", "backend-format")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "")
+
+    def test_failure_shows_both_streams_and_the_exit_code(self):
+        self.fake_commands()
+        path = self.root / "scripts/checks.json"
+        policy = json.loads(path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import sys; print('failure stdout'); print('failure stderr', file=sys.stderr); sys.exit(9)"]
+        path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--check", "backend-format")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("failure stdout", result.stdout)
+        self.assertIn("failure stderr", result.stdout)
+        self.assertIn("FAILED backend-format (exit 9)", result.stdout)
+        self.assertNotIn("PASSED ", result.stdout)
+        self.assertNotIn("SKIPPED ", result.stdout)
+
     def test_failures_record_pass_fail_skip_and_block_the_push(self):
         self.fake_commands("backend-standards")
         base = self.git("rev-parse", "HEAD").strip()
@@ -235,8 +267,8 @@ class CheckPlanTest(unittest.TestCase):
         hook = subprocess.run(["sh", "scripts/git-pre-commit.sh"], cwd=self.root,
                               env=env, text=True, capture_output=True, timeout=15)
         self.assertEqual(hook.returncode, 0, hook.stderr)
-        self.assertIn("PASSED backend-format", hook.stdout)
-        self.assertIn("SKIPPED backend-tests", hook.stdout)
+        self.assertEqual(hook.stdout, "")
+        self.assertEqual(hook.stderr, "")
         (self.root / "backend/model.go").write_text("unstaged")
         result = self.cli("--staged", "--phase", "quick")
         self.assertEqual(result.returncode, 1)
@@ -386,9 +418,23 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertFalse(json.loads(receipt.read_text())["inputs_unchanged"])
         self.assertIn("inputs changed", result.stderr)
 
+    def test_repo_local_check_tools_do_not_depend_on_path(self):
+        policy = json.loads((SOURCE / "scripts/checks.json").read_text())
+        for check_id, binary in (("backend-security", "gosec"), ("preview-format", "tofu")):
+            with self.subTest(check=check_id):
+                check = next(c for c in policy["checks"] if c["id"] == check_id)
+                executable = SOURCE / check.get("cwd", ".") / check["command"][0]
+                self.assertEqual(executable.resolve(), SOURCE / ".tools/bin" / binary)
+        setup = (SOURCE / ".github/actions/setup-preview/action.yml").read_text()
+        self.assertNotIn("GITHUB_PATH", setup)
+        self.assertIn('.tools/bin', setup)
+        backend = (SOURCE / ".github/workflows/backend-ci.yml").read_text()
+        self.assertIn('GOBIN="$PWD/.tools/bin" go install', backend)
+
     def test_ci_configuration_keeps_all_entrypoints_on_the_same_plan(self):
         action = (SOURCE / ".github/actions/check-plan/action.yml").read_text()
-        self.assertIn("scripts/checks.py --ci --plan", action)
+        self.assertIn("scripts/python.sh scripts/checks.py --ci --plan", action)
+        self.assertIn("./.github/actions/setup-python", action)
         for workflow, scope in (("backend", "backend"), ("frontend", "frontend"), ("preview", "scripts")):
             text = (SOURCE / f".github/workflows/{workflow}-ci.yml").read_text()
             with self.subTest(workflow=workflow):
@@ -396,7 +442,8 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
                 self.assertIn(f"scripts/checks.py --ci --scope {scope}", text)
                 self.assertNotIn("    paths:", text)  # No second changed-path policy.
                 self.assertIn("fetch-depth: 0", text)
-                self.assertIn("ubuntu-24.04", text)  # /usr/bin/python3 is 3.12+.
+                self.assertIn("ubuntu-24.04", text)
+                self.assertNotIn("/usr/bin/python3", text)
                 self.assertIn("--results .check-results/", text)
         pins = (SOURCE / "infra/preview/versions.tf").read_text()
         setup = (SOURCE / ".github/actions/setup-preview/action.yml").read_text()
@@ -405,38 +452,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertIn(f"/v{version}/tofu_{version}_linux_amd64.zip", setup)
         policy = json.loads((SOURCE / "scripts/checks.json").read_text())
         scripts = next(c for c in policy["checks"] if c["id"] == "scripts-tests")
-        self.assertEqual(scripts["command"], ["sh", "scripts/test-scripts-offline.sh"])
-
-
-class OfflineNetworkingTest(unittest.TestCase):
-    @unittest.skipUnless(os.environ.get("CASHUS_OFFLINE_TESTS") == "1", "requires the offline network namespace")
-    def test_external_fetch_fails_but_loopback_http_works(self):
-        import http.server
-        import socket
-        import threading
-        import urllib.error
-        import urllib.request
-        self.assertEqual({name for _, name in socket.if_nameindex()}, {"lo"})
-        # Disable proxies so the proof checks the namespace, not a proxy configuration.
-        client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with self.assertRaises(urllib.error.URLError):
-            client.open("http://198.51.100.1/offline-proof", timeout=1)
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"loopback-ok")
-            def log_message(self, *_args):
-                pass
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            thread = threading.Thread(target=server.serve_forever)
-            thread.start()
-            try:
-                with client.open(f"http://127.0.0.1:{server.server_port}/", timeout=2) as response:
-                    self.assertEqual(response.read(), b"loopback-ok")
-            finally:
-                server.shutdown()
-                thread.join(timeout=3)
+        self.assertEqual(scripts["command"], ["make", "test-scripts"])
 
 
 if __name__ == "__main__":

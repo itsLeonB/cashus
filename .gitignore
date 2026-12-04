@@ -1,3 +1,6 @@
+# Local pinned tooling
+.tools/
+
 # OS junk
 .DS_Store
 Thumbs.db

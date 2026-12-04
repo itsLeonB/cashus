@@ -7,7 +7,7 @@
 ## Prepare local access
 
 1. Use trusted infrastructure code; never execute unreviewed PR scripts with management credentials.
-2. Install Python 3.12+, curl, Git and OpenTofu 1.12.12; verify the release checksum.
+2. Run `make setup-python` online; install curl and Git. Install OpenTofu 1.12.12 at `.tools/bin/tofu`; verify its release checksum.
 3. Obtain the existing public preview config; save it as ignored `infra/preview/config.local.json` without overwriting working settings.
 4. Export the credentials below; reuse the existing backend and state-encryption key.
 5. Keep a recovery copy of that key outside the app secret scope; never replace it to retry.
@@ -15,8 +15,8 @@
 - Config fields: [example](../../infra/preview/config.example.json); real values: local file only, never force-add
 - Provider pins: [versions](../../infra/preview/versions.tf), [checksums](../../infra/preview/.terraform.lock.hcl)
 - Existing runtime secrets: preview Infisical scope; discovery reads names only, Dokploy resolves references
-- Local tools: `/usr/bin/python3` for working TLS; `/usr/bin/openssl` for HTTPS tests
-- Set `TOFU` if the pinned binary is outside `PATH`; unset `TF_LOG*`
+- Python setup and pins: [root tooling](../../README.md#root-level-tooling); `/usr/bin/openssl` for HTTPS tests
+- For any other OpenTofu location, export `TOFU` with its absolute path; unset `TF_LOG*`
 
 | Service | Environment variables |
 | --- | --- |
@@ -44,8 +44,8 @@
 config=infra/preview/config.local.json
 pr=123
 
-/usr/bin/python3 scripts/preview_pr.py discover --config "$config" --dry-run
-/usr/bin/python3 scripts/preview_pr.py reconcile \
+scripts/python.sh scripts/preview_pr.py discover --config "$config" --dry-run
+scripts/python.sh scripts/preview_pr.py reconcile \
   --config "$config" --pr "$pr" --dry-run
 ```
 
@@ -58,7 +58,7 @@ pr=123
 1. Check access and prepare branch/head metadata:
 
    ```sh
-   /usr/bin/python3 scripts/preview.py check --config "$config"
+   scripts/python.sh scripts/preview.py check --config "$config"
    branch=feature/example
    requested_sha=your_full_40_character_sha
    ```
@@ -66,14 +66,14 @@ pr=123
 2. Replace `requested_sha` with the full lowercase Git SHA; inspect the plan:
 
    ```sh
-   /usr/bin/python3 scripts/preview.py plan --config "$config" \
+   scripts/python.sh scripts/preview.py plan --config "$config" \
      --pr "$pr" --branch "$branch" --requested-sha "$requested_sha"
    ```
 
 3. Apply approved changes:
 
    ```sh
-   /usr/bin/python3 scripts/preview.py apply --config "$config" \
+   scripts/python.sh scripts/preview.py apply --config "$config" \
      --pr "$pr" --branch "$branch" --requested-sha "$requested_sha" \
      --confirm-pr "$pr"
    ```
@@ -82,7 +82,7 @@ pr=123
 5. Destroy approved PR resources, including after source-branch deletion:
 
    ```sh
-   /usr/bin/python3 scripts/preview.py destroy \
+   scripts/python.sh scripts/preview.py destroy \
      --config "$config" --pr "$pr" --confirm-pr "$pr"
    ```
 
@@ -140,10 +140,10 @@ gh workflow run preview.yml --repo github.com/itsLeonB/cashus --ref main \
 - Reopen: inspect remaining resources before recovery; no atomic transaction across GitHub and providers
 - Actual DB/NATS isolation, TLS/auth, alias ownership, lock contention and failure recovery: verify on disposable previews
 
-## Run offline checks
+## Run local checks
 
 ```sh
-make test-scripts PYTHON=/usr/bin/python3
+make test-scripts
 make test-preview
-make test PYTHON=/usr/bin/python3
+make test
 ```

@@ -9,8 +9,10 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,26 +124,30 @@ def fingerprint():
 def run_check(check):
     started = time.monotonic()
     try:
-        process = subprocess.Popen(check["command"], cwd=ROOT / check.get("cwd", "."),
-                                   start_new_session=True)
-        try:
-            code = process.wait(timeout=check["timeout"])
-        except subprocess.TimeoutExpired:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGTERM)
-            cleanup_deadline = time.monotonic() + 20  # DB cleanup traps can take 15 seconds.
-            while time.monotonic() < cleanup_deadline:
-                process.poll()  # Reap the leader without assuming its descendants exited.
-                try:
-                    os.killpg(process.pid, 0)
-                except ProcessLookupError:
-                    break
-                time.sleep(0.1)
-            else:
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as output:
+            process = subprocess.Popen(check["command"], cwd=ROOT / check.get("cwd", "."),
+                                       stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                code = process.wait(timeout=check["timeout"])
+            except subprocess.TimeoutExpired:
                 with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            return "failed", 124, round(time.monotonic() - started, 2)
+                    os.killpg(process.pid, signal.SIGTERM)
+                cleanup_deadline = time.monotonic() + 20  # DB cleanup traps can take 15 seconds.
+                while time.monotonic() < cleanup_deadline:
+                    process.poll()  # Reap the leader without assuming its descendants exited.
+                    try:
+                        os.killpg(process.pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.1)
+                else:
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                code = 124
+            if code != 0:
+                output.seek(0)
+                shutil.copyfileobj(output, sys.stdout)
     except OSError as error:
         print(f"{check['id']}: {error}", file=sys.stderr)
         code = 127
@@ -202,11 +208,11 @@ def main():
         failed = False
         for check in checks:
             if check["selected"]:
-                print(f"RUN {check['id']}: {' '.join(check['command'])}", flush=True)
                 status, code, seconds = run_check(check)
             else:
                 status, code, seconds = "skipped", None, 0
-            print(f"{status.upper()} {check['id']}", flush=True)
+            if status == "failed":
+                print(f"FAILED {check['id']} (exit {code}): {' '.join(check['command'])}", flush=True)
             failed |= status == "failed"
             receipt["checks"].append({**check, "status": status, "exit_code": code, "seconds": seconds})
         receipt["inputs_unchanged"] = before == fingerprint() and receipt["sha"] == git("rev-parse", "HEAD")

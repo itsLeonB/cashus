@@ -9,13 +9,14 @@ outputs:
     description: Frontend checks selected
   scripts:
     value: ${{ steps.plan.outputs.scripts }}
-    description: Offline script checks selected
+    description: Script checks selected
   preview:
     value: ${{ steps.plan.outputs.preview }}
     description: Preview validation selected
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/setup-python
     - id: plan
       shell: bash
-      run: /usr/bin/python3 scripts/checks.py --ci --plan --github-output "$GITHUB_OUTPUT"
+      run: scripts/python.sh scripts/checks.py --ci --plan --github-output "$GITHUB_OUTPUT"

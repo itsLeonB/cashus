@@ -13,7 +13,7 @@ From the repo root, after the user approves read-only access:
   set -a
   . ./.envrc >/dev/null 2>&1 || exit 1
   set +a
-  python3 scripts/dokploy_diagnostics.py check
+  scripts/python.sh scripts/dokploy_diagnostics.py check
 )
 ```
 
@@ -40,7 +40,7 @@ After the user approves read-only access, use the same exports as the access
 check and select the intended application explicitly:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 scripts/dokploy_diagnostics.py migrator \
+PYTHONDONTWRITEBYTECODE=1 scripts/python.sh scripts/dokploy_diagnostics.py migrator \
   --application-id MIGRATOR_APP_ID
 ```
 
@@ -75,7 +75,7 @@ once to apply it. The diagnostic command itself never makes that change.
 This command only prints JSON. It makes no request and reads no credentials:
 
 ```sh
-python3 scripts/dokploy_diagnostics.py payload \
+scripts/python.sh scripts/dokploy_diagnostics.py payload \
   --application-id DISPOSABLE_APP_ID --result success
 ```
 
@@ -94,4 +94,4 @@ deployment status. Keep created resource IDs for cleanup approval.
 
 ## Local checks
 
-Run `make check` for the shared changed-path plan, including offline script tests and preview validation. CI uses the same plan. Script tests use fake responses and synthetic credentials in a loopback-only network namespace. Use `make test-scripts` to run that suite without network isolation for local diagnosis. See [root tooling prerequisites](../../README.md#root-level-tooling). Live API compatibility still needs an approved test.
+Run `make check` for the shared changed-path plan, including script tests and preview validation. CI uses the same plan. Script tests use fake responses and synthetic credentials. Run the suite directly with `make test-scripts`; it needs no sudo and does not block external network access. See [root tooling prerequisites](../../README.md#root-level-tooling). Live API compatibility still needs an approved test.

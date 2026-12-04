@@ -1,0 +1,8 @@
+name: Set up pinned Python tooling
+description: Install the repository uv and Python pins and verify TLS support
+runs:
+  using: composite
+  steps:
+    - name: Install uv and Python
+      shell: bash
+      run: make setup-python

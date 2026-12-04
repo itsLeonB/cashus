@@ -66,7 +66,7 @@ jobs:
           args=()
           if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
           if [ "$CLEANUP_ONLY" = true ]; then args+=(--cleanup-only); fi
-          /usr/bin/python3 scripts/preview_pr.py discover \
+          scripts/python.sh scripts/preview_pr.py discover \
             --config infra/preview/config.local.json --dispatch "${args[@]}"
 
   validate-pr:
@@ -83,12 +83,13 @@ jobs:
         with:
           ref: refs/heads/main
           persist-credentials: false
+      - uses: ./.github/actions/setup-python
       - name: Validate PR identity before selecting its concurrency group
         id: pr
         env:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
-          number=$(/usr/bin/python3 scripts/preview_pr.py validate-pr --pr "$PR_NUMBER")
+          number=$(scripts/python.sh scripts/preview_pr.py validate-pr --pr "$PR_NUMBER")
           printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
 
   reconcile:
@@ -120,5 +121,5 @@ jobs:
           args=()
           if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
           if [ "$CLEANUP_ONLY" = true ]; then args+=(--cleanup-only); fi
-          /usr/bin/python3 scripts/preview_pr.py reconcile \
+          scripts/python.sh scripts/preview_pr.py reconcile \
             --config infra/preview/config.local.json --pr "$PR_NUMBER" "${args[@]}"

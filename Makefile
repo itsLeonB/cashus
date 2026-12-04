@@ -8,19 +8,27 @@ openapi-check openapi-check-backend openapi-check-frontend \
 install-pre-push-hook uninstall-pre-push-hook \
 install-language-servers
 
-PYTHON ?= python3
-TOFU ?= tofu
+.DEFAULT_GOAL := check
+
+override PYTHON := $(CURDIR)/scripts/python.sh
+export TOFU ?= $(CURDIR)/.tools/bin/tofu
 CHECK_ARGS ?=
 
-.PHONY: check check-quick check-plan install-git-hooks install-pre-commit-hook
+.PHONY: setup-python check-python check check-quick check-plan install-git-hooks install-pre-commit-hook
+setup-python:
+	@scripts/python.sh --setup
+
+check-python:
+	@"$(PYTHON)" -c 'import ssl,sys; ssl.create_default_context(); print(sys.version); print(ssl.OPENSSL_VERSION)'
+
 check:
-	$(PYTHON) scripts/checks.py $(CHECK_ARGS)
+	"$(PYTHON)" scripts/checks.py $(CHECK_ARGS)
 
 check-quick:
-	$(PYTHON) scripts/checks.py --phase quick $(CHECK_ARGS)
+	"$(PYTHON)" scripts/checks.py --phase quick $(CHECK_ARGS)
 
 check-plan:
-	$(PYTHON) scripts/checks.py --plan $(CHECK_ARGS)
+	"$(PYTHON)" scripts/checks.py --plan $(CHECK_ARGS)
 
 install-git-hooks: install-pre-commit-hook install-pre-push-hook
 
@@ -31,6 +39,8 @@ install-pre-commit-hook:
 
 help:
 	@echo "Makefile commands:"
+	@echo "  make setup-python           - Install pinned uv and Python (online)"
+	@echo "  make check-python           - Verify the selected Python version and TLS"
 	@echo "  make check / check-quick     - Shared full / quick changed-path checks (Python 3.12+)"
 	@echo "  make check-plan             - Print selected checks without running them"
 	@echo "  make install-git-hooks      - Install quick pre-commit and full pre-push checks"
@@ -63,7 +73,7 @@ test-frontend:
 	cd frontend && bun test
 
 test-scripts:
-	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
+	PYTHONDONTWRITEBYTECODE=1 "$(PYTHON)" -m unittest discover -s scripts -p 'test_*.py'
 
 unexport $(filter TF_CLI_ARGS TF_CLI_ARGS_%,$(.VARIABLES))
 
@@ -71,11 +81,11 @@ test-preview:
 	@set -eu; data=$$(mktemp -d); trap 'rm -rf "$$data"' EXIT; \
 	export TF_DATA_DIR="$$data"; \
 	export TF_ENCRYPTION='key_provider "pbkdf2" "preview" { passphrase = "offline-test-key-not-for-real-state-12345" }'; \
-	$(TOFU) -chdir=infra/preview init -backend=false -input=false -lockfile=readonly; \
-	$(TOFU) -chdir=infra/preview fmt -recursive -check; \
-	$(TOFU) -chdir=infra/preview validate; \
-	$(PYTHON) scripts/check_preview_guard_schema.py "$(TOFU)"; \
-	$(TOFU) -chdir=infra/preview test
+	"$(TOFU)" -chdir=infra/preview init -backend=false -input=false -lockfile=readonly; \
+	"$(TOFU)" -chdir=infra/preview fmt -recursive -check; \
+	"$(TOFU)" -chdir=infra/preview validate; \
+	"$(PYTHON)" scripts/check_preview_guard_schema.py "$(TOFU)"; \
+	"$(TOFU)" -chdir=infra/preview test
 
 vulncheck: vulncheck-backend
 

@@ -1,10 +1,13 @@
 """Offline checks at the PR lifecycle and GitHub/provider API boundaries."""
 
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import copy
+import io
 import json
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -133,6 +136,314 @@ def config():
     return {"settings": {"base_domain": "preview.example.test", "neon_project_id": "neon-project",
                          "neon_parent_branch_id": "production", "dokploy_project_id": "dokploy-project"},
             "production_application_id": "production-app", "production_environment_id": "production-env"}
+
+
+class PreviewAPIFixture:
+    """Stateful GitHub/provider replies shared by command recovery checks."""
+
+    def __init__(self, test):
+        self.test = test
+        self.pull = pull(state="closed", head={"repo": None})
+        self.comment = None
+        self.comments = []
+        self.dispatches = []
+        self.failures = set()
+        self.on_current = lambda: None
+        self.app_status = lambda app_id: "done"
+        self.queue = lambda: []
+        self.state_bytes = lambda: b'{"encryption_version":"v0","encrypted_data":"fixture-state"}'
+        self.objects = {"previews/pr-123/terraform.tfstate": '"state-1"'}
+        self.backups = {}
+        self.receipts = []
+
+    def github(self, github, path, method="GET", body=None):
+        if (method, path) in self.failures:
+            raise preview.PreviewError("private-api-details")
+        if path.startswith("/pulls/"):
+            self.on_current()
+            return copy.deepcopy(self.pull | {"number": int(path.rsplit("/", 1)[1])})
+        if path == "/collaborators/writer/permission":
+            return {"permission": "write"}
+        if path.startswith("/issues/123/comments?"):
+            return [self.comment] if self.comment else []
+        if path in ("/issues/123/comments", "/issues/comments/1"):
+            self.comment = {"id": 1, "body": body["body"], "user": {"login": "github-actions[bot]"}}
+            self.comments.append(body["body"])
+            return self.comment
+        if path == "/actions/workflows/preview.yml/dispatches":
+            self.dispatches.append(copy.deepcopy(body))
+            return None
+        self.test.fail((method, path))
+
+    def dokploy(self, endpoint, key, route, query=None, payload=None):
+        if route == "application.one":
+            app_id = query["applicationId"]
+            if app_id == self.config["production_application_id"]:
+                settings = self.config["settings"]
+                return {"environmentId": self.config["production_environment_id"], "env":
+                        "FLAG_SUBSCRIPTION_PURCHASE_ENABLED=false\nDB_USER=" + settings["database_user"] +
+                        "\nDB_NAME=" + settings["database_name"]}
+            role = app_id.removeprefix("app-")
+            return {"applicationId": app_id, "applicationStatus": self.app_status(app_id),
+                    "appName": f"cashus-pr-123-{role}-random"}
+        if route == "project.all":
+            return [{"projectId": self.config["settings"]["dokploy_project_id"],
+                     "environments": [{"environmentId": self.config["production_environment_id"]}]}]
+        if route == "vaultProvider.all":
+            scope, settings = self.config["infisical"], self.config["settings"]
+            return [{"name": settings["secret_provider"], "providerType": "infisical",
+                     "config": {"siteUrl": scope["site_url"], "projectId": scope["project_id"],
+                                "environmentSlug": scope["environment"], "secretPath": scope["path"]},
+                     "assignments": [{"projectId": settings["dokploy_project_id"]}]}]
+        if route == "deployment.queueList":
+            return self.queue()
+        if route in ("deployment.all", "docker.getServiceContainersByAppName"):
+            return []
+        if route == "settings.getDokployVersion":
+            return "v0.31.4"
+        if route == "swarm.getNodeApps":
+            return [{"ID": "abcdef123456", "Name": "unrelated-service"}]
+        self.test.fail(route)
+
+    def http(self, url, headers, method="GET", body=None):
+        if "/api/v4/secrets?" in url:
+            return json.dumps({"secrets": [{"secretKey": name, "secretValueHidden": True}
+                                           for name in sorted(preview.REQUIRED_SECRETS)]}).encode()
+        if url.startswith("https://api.cloudflare.com/"):
+            return json.dumps({"result": {"name": "preview.example.test", "account": {"id": self.config["r2_account_id"]}}}).encode()
+        if url.startswith("https://console.neon.tech/"):
+            return b'{"branch":{"name":"production","protected":false}}'
+        if url.startswith("https://api.vercel.com/v9/projects/"):
+            return b'{"rootDirectory":"frontend"}'
+        if url.startswith("https://api.vercel.com/v6/domains/"):
+            return b'{"recommendedCNAME":[{"rank":1,"value":"preview.vercel.test"}]}'
+        if url in ("https://pr-123.preview.example.test", "https://api-pr-123.preview.example.test/readyz"):
+            return b"ready"
+        self.test.fail(url)
+
+    def r2(self, config, method="GET", key="", query=None, body=None):
+        if query:
+            contents = "".join(f"<Contents><Key>{name}</Key><ETag>{generation}</ETag></Contents>"
+                               for name, generation in self.objects.items())
+            return ("<ListBucketResult><IsTruncated>false</IsTruncated>" + contents + "</ListBucketResult>").encode()
+        if method == "PUT":
+            if "/backups/" in key:
+                self.backups[key] = body
+            else:
+                self.receipts.append(key)
+            return b""
+        return self.state_bytes()
+
+
+class PRCommandTest(unittest.TestCase):
+    @contextmanager
+    def command_fixture(self):
+        fixture = test_preview_safety.PreviewSafetyCLITest()
+        with fixture.cli() as (root, env, _):
+            config_path = root / "config.json"
+            settings = json.loads(config_path.read_text())
+            settings["settings"].update(config()["settings"])
+            for section in ("runtime", "frontend"):
+                settings[section] = {name: "fixture-public-value" for name in settings[section]}
+            settings.update({name: config()[name] for name in ("production_application_id", "production_environment_id")})
+            config_path.write_text(json.dumps(settings))
+            api = PreviewAPIFixture(self)
+            api.config = settings
+            env["INFISICAL_TOKEN"] = "fixture-infisical"
+            env["GITHUB_TOKEN"] = "fixture-token"
+            with patch.dict(os.environ, env), \
+                    patch.object(preview, "__file__", str(root / "scripts/preview.py")), \
+                    patch.object(preview_pr.GitHub, "api", autospec=True, side_effect=api.github), \
+                    patch.object(preview, "dokploy_call", side_effect=api.dokploy), \
+                    patch.object(preview_pr, "r2_request", side_effect=api.r2), \
+                    patch.object(preview, "http_request", side_effect=api.http):
+                yield root, fixture, api
+
+    def command(self, root, *args, module=preview_pr):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", [module.__name__, *args, "--config", str(root / "config.json")]), \
+                redirect_stdout(out), redirect_stderr(err):
+            result = module.main()
+        self.assertNotIn("private-", out.getvalue() + err.getvalue())
+        return result, out.getvalue(), err.getvalue()
+
+    def test_documented_cleanup_dispatch_requires_a_nonempty_target_pr(self):
+        docs = (test_preview_safety.ROOT / "docs/deployment/preview-local-access.md").read_text()
+        command = re.search(r"```sh\n(gh workflow run preview.yml[\s\S]*?)\n```", docs)[1]
+        with test_preview_safety.PreviewSafetyCLITest().cli() as (root, env, _):
+            gh = root / "gh"
+            gh.write_text("#!" + sys.executable + "\nimport json, os, pathlib, sys\n"
+                          "pathlib.Path(os.environ['PREVIEW_TEST_RECORD']).write_text(json.dumps(sys.argv[1:]))\n")
+            gh.chmod(0o700)
+            env["PATH"] = str(root) + os.pathsep + env["PATH"]
+            for value in (None, "", "123"):
+                with self.subTest(pr=value):
+                    record = root / "calls.jsonl"
+                    record.unlink(missing_ok=True)
+                    env.pop("pr", None)
+                    if value is not None:
+                        env["pr"] = value
+                    result = subprocess.run(["bash", "-eu", "-c", command], env=env, capture_output=True, text=True, timeout=5)
+                    if value == "123":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(json.loads(record.read_text()), ["workflow", "run", "preview.yml", "--repo",
+                            "github.com/itsLeonB/cashus", "--ref", "main", "-f", "pr=123", "-f", "cleanup_only=true", "-f", "dry_run=false"])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("Set pr to the target PR number", result.stderr)
+                        self.assertFalse(record.exists(), "An empty PR must never dispatch discovery")
+
+    def test_failed_lookup_and_dispatch_recover_to_exact_cleanup_dispatches(self):
+        with self.command_fixture() as (root, fixture, api):
+            api.objects.update({"previews/pr-124/terraform.tfstate": '"state-2"',
+                                "previews/pr-125/terraform.tfstate": '"state-3"'})
+            api.failures = {("GET", "/pulls/123"), ("POST", "/actions/workflows/preview.yml/dispatches")}
+            args = ("discover", "--cleanup-only", "--dispatch")
+            result, output, _ = self.command(root, *args)
+            self.assertEqual(result, 1)
+            report = json.loads(output)
+            self.assertEqual(report["unverified_prs"], [123])
+            self.assertEqual(report["failed_dispatch_prs"], [124, 125])
+            self.assertEqual(api.dispatches, [])
+            api.failures.clear()
+            result, output, _ = self.command(root, *args)
+            self.assertEqual(result, 0)
+            self.assertEqual(json.loads(output)["prs"], [123, 124, 125])
+            self.assertEqual(api.dispatches, [{"ref": "main", "inputs": {
+                "pr": str(number), "cleanup_only": "true", "dry_run": "false"}} for number in (123, 124, 125)])
+            self.assertFalse((root / "calls.jsonl").exists())
+            self.assertEqual(api.comments, [])
+
+    def test_nats_startup_repair_reaches_a_guarded_workload_retry_or_safe_abort(self):
+        for startup in ("missing-mount", "missing-start", "tainted-start"):
+            for outcome in ("failed-workload", "healthy-workload", "pr-changed"):
+                with self.subTest(startup=startup, outcome=outcome), self.command_fixture() as (root, fixture, api):
+                    def git(*args):
+                        subprocess.run(["git", "-c", "user.name=Preview Test", "-c", "user.email=preview@example.test",
+                                        "-c", "commit.gpgsign=false", *args], cwd=root, check=True, capture_output=True)
+
+                    (root / "frontend").mkdir()
+                    (root / "frontend/vercel.json").write_text('{"git":{"deploymentEnabled":false}}')
+                    git("init", "-q", "-b", preview.ROUTING_BRANCH)
+                    git("add", "frontend/vercel.json")
+                    git("commit", "-qm", "fixture routing branch")
+                    git("remote", "add", "origin", str(root))
+                    api.pull = pull()
+                    repaired = nats_state()
+                    pending = copy.deepcopy(repaired)
+                    resources = pending["values"]["root_module"]["resources"]
+                    if startup == "missing-mount":
+                        resources.pop(-2)
+                    elif startup == "missing-start":
+                        resources.pop()
+                    else:
+                        resources[-1]["tainted"] = True
+                    states = root / "states.json"
+                    states.write_text(json.dumps([pending, repaired, repaired]))
+                    os.environ["PREVIEW_TEST_STATES"] = str(states)
+                    os.environ["PREVIEW_TEST_PLAN"] = json.dumps({"resource_changes": [{
+                        "mode": "managed", "type": "terraform_data", "address": "terraform_data.nats_start",
+                        "change": {"actions": ["create"]}}]})
+                    waited = False
+
+                    def status(app_id):
+                        remaining = len(json.loads(states.read_text()))
+                        if remaining == 3:
+                            return "error"
+                        if app_id == "app-api" and remaining == 2:
+                            if outcome == "pr-changed":
+                                api.pull = pull(draft=True)
+                            return "done" if outcome == "healthy-workload" else "error"
+                        return "done"
+
+                    def queue():
+                        nonlocal waited
+                        if len(json.loads(states.read_text())) == 2 and not waited:
+                            waited = True
+                            return [{"data": {"applicationId": "app-api"}, "state": "active"}]
+                        return []
+
+                    api.app_status, api.queue = status, queue
+                    with patch.object(preview_pr.time, "sleep", return_value=None):
+                        result, _, error = self.command(root, "reconcile", "--pr", "123")
+                    self.assertEqual(result, 0, error)
+                    calls = fixture.calls(root)
+                    applies = [call for call in calls if call["command"] == "apply"]
+                    plans = [call["inputs"] for call in calls if call["command"] == "plan"]
+                    self.assertEqual(len(applies), 2 if outcome == "failed-workload" else 1)
+                    self.assertEqual(plans[0]["redeploy_nonce"], "")
+                    if outcome == "failed-workload":
+                        self.assertTrue(plans[1]["redeploy_nonce"])
+                    self.assertTrue(waited)
+                    final = json.loads(states.read_text())[0]
+                    self.assertEqual(final, repaired)
+                    self.assertEqual(final["values"]["root_module"]["resources"][0]["values"]["id"], "branch-123")
+                    self.assertIn(preview_pr.RECOVERY_MARKER, api.comments[0])
+                    self.assertNotIn(preview_pr.RECOVERY_MARKER, api.comment["body"])
+                    self.assertIn("Preview retained" if outcome == "pr-changed" else "API readiness: passed", api.comment["body"])
+                    if outcome != "pr-changed":
+                        self.assertIn("api: deployment done", api.comment["body"])
+                        self.assertIn("nats: deployment done", api.comment["body"])
+                    self.assertEqual(api.receipts, [])
+
+    def test_failed_status_recheck_retains_database_and_the_prewrite_barrier(self):
+        with self.command_fixture() as (root, fixture, api):
+            saved = state()
+            saved["values"]["root_module"]["resources"] = saved["values"]["root_module"]["resources"][:1] + [{
+                "address": "terraform_data.database_guard", "type": "terraform_data",
+                "values": {"id": "guard-123", "input": {"pr": 123}}}]
+            states = root / "states.json"
+            states.write_text(json.dumps([saved, {}]))
+            os.environ["PREVIEW_TEST_STATES"] = str(states)
+            lookups = 0
+
+            def fail_after_prewrite():
+                nonlocal lookups
+                lookups += 1
+                if lookups > 1:
+                    raise preview.PreviewError("private-status-details")
+
+            api.on_current = fail_after_prewrite
+            args = ("reconcile", "--pr", "123", "--cleanup-only")
+            self.assertEqual(self.command(root, *args)[0], 1)
+            self.assertIn(preview_pr.RECOVERY_MARKER, api.comment["body"])
+            self.assertEqual(states.read_text(), json.dumps([saved, {}]))
+            calls = fixture.calls(root)
+            self.assertNotIn("apply", [call["command"] for call in calls])
+            api.on_current = lambda: None
+            self.assertEqual(self.command(root, *args)[0], 1)
+            self.assertEqual(fixture.calls(root), calls)
+            self.assertEqual(len(api.comments), 1)
+            self.assertEqual(api.receipts, [])
+
+    def test_recovery_markers_block_later_commands_after_uncertain_writes(self):
+        for failure in ("preexisting", "emergency", "signal"):
+            with self.subTest(failure=failure), self.command_fixture() as (root, fixture, api):
+                saved = state()
+                saved["values"]["root_module"]["resources"] = saved["values"]["root_module"]["resources"][:1] + [{
+                    "address": "terraform_data.database_guard", "type": "terraform_data",
+                    "values": {"id": "guard-123", "input": {"pr": 123}}}]
+                states = root / "states.json"
+                states.write_text(json.dumps([saved, {}]))
+                os.environ["PREVIEW_TEST_STATES"] = str(states)
+                if failure == "preexisting":
+                    api.comment = {"id": 1, "body": preview_pr.MARKER + "\n" + preview_pr.RECOVERY_MARKER,
+                                   "user": {"login": "github-actions[bot]"}}
+                else:
+                    os.environ["PREVIEW_TEST_FAILURE"] = failure
+                args = ("reconcile", "--pr", "123", "--cleanup-only")
+                self.assertEqual(self.command(root, *args)[0], 1)
+                self.assertIn(preview_pr.RECOVERY_MARKER, api.comment["body"])
+                before = (root / "calls.jsonl").read_bytes() if (root / "calls.jsonl").exists() else b""
+                comments = list(api.comments)
+                os.environ.pop("PREVIEW_TEST_FAILURE", None)
+                api.pull = pull()  # Reopening must not erase an uncertain-write barrier.
+                self.assertEqual(self.command(root, *args)[0], 1)
+                self.assertEqual(api.comments, comments)
+                self.assertEqual(states.read_text(), json.dumps([saved, {}]))
+                self.assertEqual((root / "calls.jsonl").read_bytes() if (root / "calls.jsonl").exists() else b"", before)
+                self.assertEqual(api.receipts, [])
+                self.assertNotIn("synthetic-recovery-state", api.comment["body"])
 
 
 class OwnershipTest(unittest.TestCase):

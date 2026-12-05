@@ -76,18 +76,31 @@ class PythonToolingTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage:", result.stdout)
 
-    def test_preview_action_shell_resolves_on_path_and_runs_pinned_python(self):
-        action = (ROOT / ".github/actions/setup-preview/action.yml").read_text()
-        shell = shlex.split(re.search(r"shell: (.+\{0\})", action).group(1))
-        # The runner resolves custom shell executables on PATH, not from the checkout.
-        self.assertTrue(Path(shell[0]).is_absolute() or "/" not in shell[0], shell[0])
-        self.assertIsNotNone(shutil.which(shell[0]))
-        script = self.root / "action-step.py"
-        script.write_text("import sys; print('.'.join(map(str, sys.version_info[:3])))\n")
-        result = subprocess.run([part.replace("{0}", str(script)) for part in shell],
-                                cwd=ROOT, capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "3.12.13")
+    def test_all_composite_action_shells_resolve_and_custom_python_shells_run(self):
+        actions = list((ROOT / ".github/actions").glob("*/action.yml"))
+        self.assertTrue(actions)
+        for action in actions:
+            declarations = re.findall(r"^\s+shell:\s*(.+)$", action.read_text(), re.MULTILINE)
+            self.assertTrue(declarations, str(action))
+            for declaration in declarations:
+                with self.subTest(action=action.parent.name, shell=declaration):
+                    shell = shlex.split(declaration)
+                    # The runner resolves custom shell executables on PATH, not from the checkout.
+                    self.assertTrue(Path(shell[0]).is_absolute() or "/" not in shell[0], shell[0])
+                    self.assertIsNotNone(shutil.which(shell[0]))
+                    if len(shell) == 1:
+                        continue
+                    self.assertEqual(shell.count("{0}"), 1)
+                    for argument in shell[1:]:
+                        if argument.endswith(".sh"):
+                            self.assertTrue((ROOT / argument).is_file(), argument)
+                    if "scripts/python.sh" in shell:
+                        script = self.root / "action-step.py"
+                        script.write_text("import sys; print('.'.join(map(str, sys.version_info[:3])))\n")
+                        result = subprocess.run([part.replace("{0}", str(script)) for part in shell],
+                                                cwd=ROOT, capture_output=True, text=True, timeout=15)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.strip(), "3.12.13")
 
     def test_make_ignores_an_incompatible_python_override(self):
         result = subprocess.run(["make", "check-python", "PYTHON=/missing/python"],

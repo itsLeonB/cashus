@@ -17,17 +17,23 @@ Run `make check-plan` to see which checks your changes need. `scripts/checks.jso
 
 | Command | Purpose |
 | --- | --- |
+| `make setup-tools` | Install shared check tools and frozen frontend dependencies |
 | `make check-plan` | Show selected checks without running them |
 | `make check-quick` | Check formatting, mechanical rules, and lint |
 | `make check` | Run the full selected plan, including tests, builds, and security |
 | `make install-git-hooks` | Install check-only pre-commit and full pre-push hooks |
+| `make push` | Push and save separate hook and Git exit codes |
 | `make check CHECK_ARGS='--all'` | Run every check, regardless of changed paths |
 
-Run `make setup-python` while online before checks. It installs uv from `.uv-version` into ignored `.tools/bin` and installs the managed Python patch from `.python-version`. `make check-python` checks the runtime and TLS support. The Python pin selects the [Python 3.12 security release](https://www.python.org/downloads/release/python-31213/); uv supplies its prebuilt runtime.
+Run `make setup-tools` while online before checks. It uses the same Python, Go-tool, and OpenTofu installers as CI, then runs the frozen frontend dependency install. Go uses automatic toolchain selection for these `@latest` installs; CI installs the Go version from `backend/go.mod` first.
+
+For Python alone, run `make setup-python`. It installs uv from `.uv-version` into ignored `.tools/bin` and installs the managed Python patch from `.python-version`. `make check-python` checks the runtime and TLS support. The Python pin selects the [Python 3.12 security release](https://www.python.org/downloads/release/python-31213/); uv supplies its prebuilt runtime.
 
 Use `scripts/python.sh scripts/your_script.py` for root Python scripts. Make, Git hooks, CI, child checks, and preview lifecycle hooks use this selector. It rejects other uv versions and never downloads Python or packages during normal commands. Missing tools fail with a setup command; host Python and `PYTHON` overrides cannot change the runtime. Standard-library scripts need no virtual environment or package install.
 
-Other checks need the Go version from `backend/go.mod`, Bun, installed frontend dependencies, and Docker. Install `golangci-lint` on `PATH`. Install `gosec` and OpenTofu in the ignored `.tools/bin` directory; checks call those paths directly. Use the OpenTofu version in `infra/preview/versions.tf` and verify the release checksum from `.github/actions/setup-preview/action.yml`. Script tests also need OpenSSL; they do not need sudo. CI installs tools before tests; tests cannot install missing tools.
+Install Go, Bun, Docker, OpenSSL, curl, unzip, sha256sum, and timeout before setup. The OpenTofu installer supports Linux x86_64 and verifies the pinned release checksum in `scripts/setup-tools.sh`. For other platforms, install the release from `infra/preview/versions.tf` in `.tools/bin`.
+
+The installers put `golangci-lint`, `gosec`, and OpenTofu in ignored `.tools/bin`; checks call those paths directly. Selected checks declare nested tool prerequisites in `scripts/checks.json`. The runner reports missing executables before running any check. Plan-only commands do not require those tools. Setup and provider installation remain outside the script suite, which needs no sudo.
 
 For example, run the full plan and save its results:
 
@@ -53,9 +59,19 @@ The shared plan runs `make test-scripts` directly, without network isolation or 
 
 Successful and skipped checks stay silent. Failed checks print their output, command, and exit code. The JSON receipt records `passed`, `failed`, and `skipped` for every check. A failed or timed-out check returns a nonzero exit; later checks still run. The runner never rewrites source files or suppresses security failures. Existing leaf commands (`make lint`, `make test`, and build targets) remain available, but do not select checks by changed paths.
 
+### Push failure evidence
+
+Reinstall hooks with `make install-git-hooks` after updating them. Every `git push` hook saves its commit SHA, check receipt, failed-check logs, and hook exit code under the Git directory returned by `git rev-parse --git-path check-results`. Successful checks stay silent; failed-check logs use private file permissions.
+
+Use `make push`, or `scripts/push.sh` with normal Git push arguments, to also save Git’s exit code. Each hook call gets its own `hook.*` directory under that push attempt, so multiple push URLs retain every result. When all hook exits are `0`, a nonzero Git exit indicates a Git/push failure rather than failed checks. The wrapper does not change remotes, authentication, or hook execution. Bootstrap failures still save the SHA and hook exit code, even when the Python runner cannot start.
+
+### Unused frontend code
+
+Run `cd frontend && bun run check:unused` for an advisory Knip report of unused production files and exports. Test/spec files stay outside the production graph. Findings do not fail the check; bad configuration and execution errors do. The command never deletes files.
+
 ### Review check results
 
-Pass reviewers the receipt from `--results`, its exact commit SHA, and the command. Commit first, rerun affected checks, and give reviewers that receipt. Results from a different SHA or input hash do not count. The receipt includes each command, scope, exit status, and elapsed time. Reviewers reuse matching results and run focused checks for suspected faults instead of repeating full suites. Receipts never bypass pre-push or CI checks.
+Pass reviewers the receipt from `--results`, its exact commit SHA, and the command. Commit first, rerun affected checks, and give reviewers that receipt. Results from a different SHA or input hash do not count. The receipt includes each command, scope, exit status, and elapsed time. Each receipt stores failed-check logs in its own `<receipt>.logs` directory. Reviewers reuse matching results and run focused checks for suspected faults instead of repeating full suites. Receipts never bypass pre-push or CI checks.
 
 ### Frontend command dependency
 

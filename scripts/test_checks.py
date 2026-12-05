@@ -19,7 +19,7 @@ class CheckPlanTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / "scripts").mkdir()
-        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh", "python.sh"):
+        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh", "python.sh", "push.sh"):
             path = SOURCE / "scripts" / name
             if path.exists():
                 shutil.copy(path, self.root / "scripts" / name)
@@ -91,6 +91,8 @@ class CheckPlanTest(unittest.TestCase):
             ("Makefile", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/checks.json", {"backend", "frontend", "scripts", "preview"}),
             (".github/actions/setup-python/action.yml", {"backend", "frontend", "scripts", "preview"}),
+            ("scripts/setup-tools.sh", {"backend", "frontend", "scripts", "preview"}),
+            ("scripts/push.sh", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/preview.py", {"scripts", "preview"}),
             ("infra/preview/versions.tf", {"scripts", "preview"}),
             ("frontend/tsconfig.app.json", {"frontend"}),
@@ -194,10 +196,223 @@ class CheckPlanTest(unittest.TestCase):
         policy = json.loads(path.read_text())
         for check in policy["checks"]:
             check.pop("cwd", None)
+            check.pop("requires", None)
             check["command"] = [sys.executable, "-c", "import sys; sys.exit(%d)" % (9 if check["id"] == failed else 0)]
         path.write_text(json.dumps(policy))
         self.git("add", "scripts/checks.json")
         self.git("commit", "-qm", "fake executable tool boundary")
+
+    def test_missing_prerequisites_stop_before_any_check_runs(self):
+        self.fake_commands()
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "from pathlib import Path; Path('.git/should-not-run').touch()"]
+        policy["checks"][1]["requires"] = ["/missing/required-tool"]
+        policy_path.write_text(json.dumps(policy))
+        receipt = self.root / ".git/prerequisites.json"
+        result = self.cli("--all", "--scope", "backend", "--phase", "quick", "--results", str(receipt))
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.root / ".git/should-not-run").exists())
+        self.assertIn("/missing/required-tool", result.stderr)
+        self.assertIn("make setup-tools", result.stderr)
+        checks = {c["id"]: c for c in json.loads(receipt.read_text())["checks"]}
+        self.assertEqual(checks["backend-format"]["status"], "skipped")
+        self.assertEqual(checks["backend-standards"]["status"], "failed")
+        self.assertEqual(checks["backend-standards"]["exit_code"], 127)
+
+    def test_missing_timeout_blocks_integration_before_any_check_runs(self):
+        self.fake_commands()
+        source = json.loads((SOURCE / "scripts/checks.json").read_text())
+        required = next(c for c in source["checks"] if c["id"] == "backend-integration")["requires"]
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "from pathlib import Path; Path('.git/should-not-run').touch()"]
+        next(c for c in policy["checks"] if c["id"] == "backend-integration")["requires"] = required
+        policy_path.write_text(json.dumps(policy))
+        directory = self.root / ".git/tool-bin"
+        directory.mkdir()
+        for name in ("go", "docker", "bash"):
+            (directory / name).symlink_to(shutil.which(name))
+        (directory / "git").symlink_to("/usr/bin/git")
+        receipt = self.root / ".git/timeout-prerequisite.json"
+        result = self.cli("--all", "--scope", "backend", "--results", str(receipt),
+                          env={"PATH": str(directory)})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertFalse((self.root / ".git/should-not-run").exists())
+        self.assertEqual(json.loads(receipt.read_text())["missing_prerequisites"],
+                         {"backend-integration": ["timeout"]})
+
+    def test_prerequisite_failure_does_not_attach_an_old_check_log(self):
+        self.fake_commands("backend-format")
+        receipt_path = self.root / ".git/reused.json"
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt_path))
+        self.assertEqual(result.returncode, 1)
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["requires"] = ["/missing/new-prerequisite"]
+        policy_path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--check", "backend-format", "--results", str(receipt_path))
+        self.assertEqual(result.returncode, 1)
+        check = json.loads(receipt_path.read_text())["checks"][0]
+        self.assertEqual(check["exit_code"], 127)
+        self.assertNotIn("output_log", check)
+
+    def test_unselected_prerequisites_do_not_block_a_check(self):
+        self.fake_commands()
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][1]["requires"] = ["/missing/unselected-tool"]
+        policy_path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--check", "backend-format")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_prerequisites_use_the_check_working_directory(self):
+        self.fake_commands()
+        directory = self.root / "backend"
+        directory.mkdir()
+        helper = directory / "helper"
+        helper.write_text("#!/bin/sh\nexit 0\n")
+        helper.chmod(0o755)
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0].update(cwd="backend", requires=["./helper"])
+        policy_path.write_text(json.dumps(policy))
+        result = self.cli("--all", "--check", "backend-format")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        helper.unlink()
+        result = self.cli("--all", "--check", "backend-format")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("./helper", result.stderr)
+
+    def test_prepush_records_bootstrap_failure_without_a_check_receipt(self):
+        self.fake_commands()
+        (self.root / ".tools").unlink()
+        directory = self.root / ".tools/bin"
+        directory.mkdir(parents=True)
+        uv = directory / "uv"
+        uv.write_text("#!/bin/sh\necho 'uv 0.0.0'\n")
+        uv.chmod(0o755)
+        result = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
+                                input="", capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 1)
+        attempts = list((self.root / ".git/check-results").glob("pre-push.*"))
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual((attempts[0] / "hook-exit-code").read_text().strip(), "1")
+        self.assertEqual((attempts[0] / "sha").read_text().strip(), self.git("rev-parse", "HEAD").strip())
+        self.assertFalse((attempts[0] / "checks.json").exists())
+
+    def test_prepush_saves_failure_output_and_exact_hook_exit(self):
+        self.fake_commands()
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import sys; print('failure evidence', file=sys.stderr); sys.exit(9)"]
+        policy_path.write_text(json.dumps(policy))
+        self.git("add", "scripts/checks.json")
+        self.git("commit", "-qm", "failing command fixture")
+        head = self.git("rev-parse", "HEAD").strip()
+        result = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
+                                input=f"refs/heads/test {head} refs/heads/test {self.base}\n",
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 1)
+        attempts = list((self.root / ".git/check-results").glob("pre-push.*"))
+        self.assertEqual(len(attempts), 1)
+        receipt = json.loads((attempts[0] / "checks.json").read_text())
+        self.assertEqual(receipt["sha"], head)
+        self.assertEqual((attempts[0] / "hook-exit-code").read_text().strip(), "1")
+        failed = next(c for c in receipt["checks"] if c["id"] == "backend-format")
+        self.assertEqual(failed["exit_code"], 9)
+        self.assertIn("failure evidence", Path(failed["output_log"]).read_text())
+        self.assertEqual(Path(failed["output_log"]).stat().st_mode & 0o777, 0o600)
+
+    def test_push_wrapper_records_transport_failure_after_successful_hook(self):
+        self.fake_commands()
+        head = self.git("rev-parse", "HEAD").strip()
+        directory = self.root / ".git/fake-bin"
+        directory.mkdir()
+        real_git = shutil.which("git")
+        wrapper = directory / "git"
+        wrapper.write_text(f'''#!{sys.executable}
+import os, subprocess, sys
+if sys.argv[1:2] != ['push']:
+    os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+result = subprocess.run(['sh', 'scripts/git-pre-push.sh'],
+                        input='refs/heads/test {head} refs/heads/test {self.base}\\n', text=True)
+sys.exit(result.returncode or 23)
+''')
+        wrapper.chmod(0o755)
+        result = subprocess.run(["sh", "scripts/push.sh"], cwd=self.root,
+                                env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"]},
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 23, result.stdout + result.stderr)
+        attempts = list((self.root / ".git/check-results").glob("push.*"))
+        self.assertEqual(len(attempts), 1)
+        hooks = list(attempts[0].glob("hook.*"))
+        self.assertEqual(len(hooks), 1)
+        self.assertEqual((hooks[0] / "hook-exit-code").read_text().strip(), "0")
+        self.assertEqual((attempts[0] / "git-exit-code").read_text().strip(), "23")
+        self.assertEqual((attempts[0] / "sha").read_text().strip(), head)
+
+    def test_hook_does_not_pass_its_receipt_directory_to_checks(self):
+        self.fake_commands()
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            "import os,sys; sys.exit(9 if 'CASHUS_PUSH_RESULTS' in os.environ else 0)"]
+        policy_path.write_text(json.dumps(policy))
+        self.git("add", "scripts/checks.json")
+        self.git("commit", "-qm", "receipt inheritance fixture")
+        head = self.git("rev-parse", "HEAD").strip()
+        attempt = self.root / ".git/outer-attempt"
+        attempt.mkdir()
+        result = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
+                                env={**os.environ, "CASHUS_PUSH_RESULTS": str(attempt)},
+                                input=f"refs/heads/test {head} refs/heads/test {self.base}\n",
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_each_push_url_keeps_its_own_hook_failure_evidence(self):
+        self.fake_commands()
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c", """
+from pathlib import Path
+import sys
+marker = Path('.git/first-hook-finished')
+if not marker.exists():
+    marker.touch()
+    print('first hook failure evidence')
+    sys.exit(9)
+"""]
+        policy_path.write_text(json.dumps(policy))
+        self.git("add", "scripts/checks.json")
+        self.git("commit", "-qm", "multiple push URLs fixture")
+        shutil.copy(self.root / "scripts/git-pre-push.sh", self.root / ".git/hooks/pre-push")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        remotes = [Path(tmp.name) / name for name in ("first.git", "second.git")]
+        for remote in remotes:
+            subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+        self.git("remote", "add", "pair", str(remotes[0]))
+        for remote in remotes:
+            self.git("remote", "set-url", "--add", "--push", "pair", str(remote))
+        result = subprocess.run(["sh", "scripts/push.sh", "pair", "HEAD:refs/heads/test"],
+                                cwd=self.root, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        attempts = list((self.root / ".git/check-results").glob("push.*"))
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual((attempts[0] / "git-exit-code").read_text().strip(), "1")
+        hooks = list(attempts[0].glob("hook.*"))
+        self.assertEqual(len(hooks), 2)
+        self.assertEqual(sorted((hook / "hook-exit-code").read_text().strip() for hook in hooks), ["0", "1"])
+        failed = next(hook for hook in hooks if (hook / "hook-exit-code").read_text().strip() == "1")
+        receipt = json.loads((failed / "checks.json").read_text())
+        check = next(c for c in receipt["checks"] if c["id"] == "backend-format")
+        self.assertEqual(check["exit_code"], 9)
+        self.assertIn("first hook failure evidence", Path(check["output_log"]).read_text())
 
     def test_success_is_silent_even_when_a_check_writes_to_stderr(self):
         self.fake_commands()
@@ -210,6 +425,46 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
+
+    def test_different_receipts_keep_separate_failure_logs(self):
+        self.fake_commands()
+        policy_path = self.root / "scripts/checks.json"
+        logs = []
+        for name in ("before", "after"):
+            policy = json.loads(policy_path.read_text())
+            policy["checks"][0]["command"] = [sys.executable, "-c",
+                f"import sys; print('{name} evidence'); sys.exit(9)"]
+            policy_path.write_text(json.dumps(policy))
+            receipt = self.root / f".git/{name}.json"
+            result = self.cli("--all", "--check", "backend-format", "--results", str(receipt))
+            self.assertEqual(result.returncode, 1)
+            check = json.loads(receipt.read_text())["checks"][0]
+            logs.append(Path(check["output_log"]))
+        self.assertNotEqual(logs[0], logs[1])
+        self.assertEqual(logs[0].read_text().strip(), "before evidence")
+        self.assertEqual(logs[1].read_text().strip(), "after evidence")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write despite directory permissions")
+    def test_log_write_error_preserves_the_check_output_and_exit_code(self):
+        self.fake_commands()
+        directory = self.root / ".git"
+        receipt = directory / "write-error.json"
+        receipt.touch()
+        policy_path = self.root / "scripts/checks.json"
+        policy = json.loads(policy_path.read_text())
+        policy["checks"][0]["command"] = [sys.executable, "-c",
+            f"import os,sys; print('original failure evidence'); os.chmod({str(directory)!r}, 0o500); sys.exit(9)"]
+        policy_path.write_text(json.dumps(policy))
+        try:
+            result = self.cli("--all", "--check", "backend-format", "--results", str(receipt))
+        finally:
+            directory.chmod(0o700)
+        self.assertEqual(result.returncode, 1)
+        check = json.loads(receipt.read_text())["checks"][0]
+        self.assertEqual(check["exit_code"], 9)
+        self.assertNotIn("output_log", check)
+        self.assertIn("original failure evidence", result.stdout)
+        self.assertIn("could not save", result.stderr)
 
     def test_failure_shows_both_streams_and_the_exit_code(self):
         self.fake_commands()
@@ -274,7 +529,7 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("unstaged", result.stderr)
 
-    def test_missing_executable_and_timeout_fail_without_hiding_other_results(self):
+    def test_missing_executable_blocks_other_selected_checks(self):
         self.fake_commands()
         path = self.root / "scripts/checks.json"
         policy = json.loads(path.read_text())
@@ -285,7 +540,7 @@ class CheckPlanTest(unittest.TestCase):
         result = self.cli("--all", "--scope", "backend", "--phase", "quick")
         self.assertEqual(result.returncode, 1)
         self.assertIn("FAILED backend-format", result.stdout)
-        self.assertIn("FAILED backend-standards", result.stdout)
+        self.assertNotIn("FAILED backend-standards", result.stdout)
 
     def test_timeout_allows_cleanup_and_still_reports_failure(self):
         self.fake_commands()
@@ -427,9 +682,11 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
                 self.assertEqual(executable.resolve(), SOURCE / ".tools/bin" / binary)
         setup = (SOURCE / ".github/actions/setup-preview/action.yml").read_text()
         self.assertNotIn("GITHUB_PATH", setup)
-        self.assertIn('.tools/bin', setup)
+        self.assertIn('make setup-preview-tools', setup)
+        installer = (SOURCE / "scripts/setup-tools.sh").read_text()
+        self.assertIn('GOBIN="$root/.tools/bin" go -C "$root/backend" install', installer)
         backend = (SOURCE / ".github/workflows/backend-ci.yml").read_text()
-        self.assertIn('GOBIN="$PWD/.tools/bin" go install', backend)
+        self.assertIn('make setup-go-tools', backend)
 
     def test_ci_configuration_keeps_all_entrypoints_on_the_same_plan(self):
         action = (SOURCE / ".github/actions/check-plan/action.yml").read_text()
@@ -446,7 +703,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
                 self.assertNotIn("/usr/bin/python3", text)
                 self.assertIn("--results .check-results/", text)
         pins = (SOURCE / "infra/preview/versions.tf").read_text()
-        setup = (SOURCE / ".github/actions/setup-preview/action.yml").read_text()
+        setup = (SOURCE / "scripts/setup-tools.sh").read_text()
         import re
         version = re.search(r'required_version\s*=\s*"= ([^"]+)"', pins).group(1)
         self.assertIn(f"/v{version}/tofu_{version}_linux_amd64.zip", setup)

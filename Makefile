@@ -1,6 +1,6 @@
 .PHONY: help \
 lint lint-backend lint-frontend \
-test test-backend test-frontend test-scripts test-preview \
+test test-backend test-frontend test-scripts test-scripts-fast test-scripts-native test-preview \
 vulncheck vulncheck-backend \
 build-all build-all-backend build-frontend \
 openapi openapi-backend openapi-frontend \
@@ -63,7 +63,9 @@ help:
 	@echo "  make install-git-hooks      - Install quick pre-commit and full pre-push checks"
 	@echo "  make lint                    - Lint backend + frontend"
 	@echo "  make test                    - Test backend + frontend + scripts"
-	@echo "  make test-scripts            - Test deployment scripts locally (no cloud calls)"
+	@echo "  make test-scripts            - Run fast + required native script tests offline"
+	@echo "  make test-scripts-fast       - Run script fixtures during edits (no OpenTofu)"
+	@echo "  make test-scripts-native     - Run encrypted-state tests (OpenTofu 1.12.12)"
 	@echo "  make test-preview            - Validate and test OpenTofu preview plans (mock providers)"
 	@echo "  make vulncheck               - Run backend govulncheck (no frontend equivalent)"
 	@echo "  make build-all               - Build backend binaries + frontend bundle"
@@ -89,8 +91,13 @@ test-backend:
 test-frontend:
 	cd frontend && bun test
 
-test-scripts:
-	PYTHONDONTWRITEBYTECODE=1 "$(PYTHON)" -m unittest discover -s scripts -p 'test_*.py'
+test-scripts: test-scripts-fast test-scripts-native
+
+test-scripts-fast:
+	PYTHONDONTWRITEBYTECODE=1 "$(PYTHON)" scripts/run_script_tests.py fast
+
+test-scripts-native:
+	PYTHONDONTWRITEBYTECODE=1 TOFU="$(TOFU)" "$(PYTHON)" scripts/run_script_tests.py native
 
 unexport $(filter TF_CLI_ARGS TF_CLI_ARGS_%,$(.VARIABLES))
 

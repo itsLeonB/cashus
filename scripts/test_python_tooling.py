@@ -143,7 +143,8 @@ esac
         scripts = checkout / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy(ROOT / "Makefile", checkout / "Makefile")
-        shutil.copy(ROOT / "scripts/python.sh", scripts / "python.sh")
+        for name in ("python.sh", "run_script_tests.py"):
+            shutil.copy(ROOT / "scripts" / name, scripts / name)
         for name in (".uv-version", ".python-version"):
             shutil.copy(ROOT / name, checkout / name)
         (checkout / ".tools").symlink_to(ROOT / ".tools", target_is_directory=True)
@@ -151,12 +152,15 @@ esac
         (scripts / "test_runtime.py").write_text(
             "import sys, unittest\nclass RuntimeTest(unittest.TestCase):\n"
             "    def test_runtime(self):\n        self.assertEqual(sys.version_info[:3], (3, 12, 13))\n")
+        shutil.copy(scripts / "test_runtime.py", scripts / "test_preview_guard_recovery.py")
         (scripts / "check_preview_guard_schema.py").write_text(
             "import sys; assert sys.version_info[:3] == (3, 12, 13)\n")
         tofu = checkout / "fake tofu"
-        tofu.write_text("#!/bin/sh\nexit 0\n")
+        tofu.write_text("#!/bin/sh\nif [ \"$1\" = version ]; then\n"
+                        "  printf '%s\\n' '{\"terraform_version\":\"1.12.12\"}'\nfi\n")
         tofu.chmod(0o755)
-        for target in ("check-python", "check", "check-quick", "check-plan", "test-scripts", "test-preview"):
+        for target in ("check-python", "check", "check-quick", "check-plan", "test-scripts",
+                       "test-scripts-fast", "test-scripts-native", "test-preview"):
             with self.subTest(target=target):
                 result = subprocess.run(["make", target, f"TOFU={tofu}"], cwd=checkout,
                                         capture_output=True, text=True, timeout=15)

@@ -251,6 +251,7 @@ class PRCommandTest(unittest.TestCase):
             api.config = settings
             env["INFISICAL_TOKEN"] = "fixture-infisical"
             env["GITHUB_TOKEN"] = "fixture-token"
+            env["GITHUB_REPOSITORY"] = preview_pr.REPOSITORY
             with patch.dict(os.environ, env), \
                     patch.object(preview, "__file__", str(root / "scripts/preview.py")), \
                     patch.object(preview_pr.GitHub, "api", autospec=True, side_effect=api.github), \
@@ -292,6 +293,15 @@ class PRCommandTest(unittest.TestCase):
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("Set pr to the target PR number", result.stderr)
                         self.assertFalse(record.exists(), "An empty PR must never dispatch discovery")
+
+    def test_command_fixture_works_with_an_inherited_fork_repository(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "fixture-fork/cashus"}), \
+                self.command_fixture() as (root, _, api):
+            result, output, error = self.command(root, "discover", "--cleanup-only", "--dispatch")
+            self.assertEqual(result, 0, error)
+            self.assertEqual(json.loads(output)["prs"], [123])
+            self.assertEqual(api.dispatches, [{"ref": "main", "inputs": {
+                "pr": "123", "cleanup_only": "true", "dry_run": "false"}}])
 
     def test_failed_lookup_and_dispatch_recover_to_exact_cleanup_dispatches(self):
         with self.command_fixture() as (root, fixture, api):

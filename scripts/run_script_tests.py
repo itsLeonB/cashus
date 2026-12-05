@@ -25,7 +25,10 @@ def test_cases(tests):
 
 
 def suite(group):
-    tests = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern="test_*.py")
+    loader = unittest.TestLoader()
+    tests = loader.discover(str(Path(__file__).parent), pattern="test_*.py")
+    if loader.errors:
+        raise ImportError("\n".join(loader.errors))
     return unittest.TestSuite(test for test in test_cases(tests)
                               if test.id().startswith(NATIVE_TESTS) == (group == "native"))
 
@@ -50,7 +53,12 @@ def main(argv=None):
         except (RuntimeError, OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
             print("OpenTofu 1.12.12 is required for native tests; prepare it and set TOFU to its path.", file=sys.stderr)
             return 1
-    result = unittest.TextTestRunner(verbosity=2).run(suite(args.group))
+    try:
+        tests = suite(args.group)
+    except ImportError as error:
+        print(f"Script test discovery failed:\n{error}", file=sys.stderr)
+        return 1
+    result = unittest.TextTestRunner(verbosity=2).run(tests)
     return 0 if result.wasSuccessful() and not result.skipped else 1
 
 

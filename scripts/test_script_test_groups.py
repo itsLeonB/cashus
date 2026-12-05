@@ -4,12 +4,14 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import unittest
 from unittest.mock import patch
 
 import run_script_tests
+import test_preview_safety
 
 
 class ScriptTestGroupsTest(unittest.TestCase):
@@ -66,6 +68,24 @@ class ScriptTestGroupsTest(unittest.TestCase):
         self.assertIn("OpenTofu 1.12.12 is required", result.stderr)
         self.assertNotIn("skipped", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_each_group_rejects_native_module_import_failure(self):
+        with test_preview_safety.PreviewSafetyCLITest().cli() as (root, env, _):
+            runner = root / "scripts/run_script_tests.py"
+            shutil.copyfile(run_script_tests.__file__, runner)
+            (runner.parent / "test_preview_guard_recovery.py").write_text(
+                'raise RuntimeError("deliberate native import failure")\n')
+            (runner.parent / "test_preview_safety.py").write_text(
+                "import unittest\nclass PreviewSafetyCLITest(unittest.TestCase):\n"
+                "    def test_hcl_passphrase_is_literal_even_with_template_markers(self):\n"
+                "        pass\n")
+            for group in ("fast", "native"):
+                with self.subTest(group=group):
+                    result = subprocess.run([sys.executable, str(runner), group], env=env,
+                                            text=True, capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("deliberate native import failure", result.stderr)
+                    self.assertNotIn("OK", result.stderr)
 
     def test_native_requires_exact_pin_before_running_tests(self):
         for version in ("1.12.11", "1.12.13"):

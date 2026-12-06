@@ -10,6 +10,8 @@ for (const width of [320, 390, 644, 768, 1024, 1440]) {
       await page.goto(servers.absent + route);
       if (route === "dashboard") {
         await expect(page.getByText(/financial overview/)).toBeVisible();
+        await expect(page.locator("main").getByText("IDR", { exact: true })).toBeVisible();
+        await expect(page.locator("main").getByText("USD", { exact: true })).toBeVisible();
         if (width < 640) await page.getByRole("button", { name: "Open actions menu" }).click();
         for (const name of ["New Expense", "Record Transaction", "Add Friend"]) {
           await expect(page.locator("main").getByRole("button", { name, exact: true }).filter({ visible: true })).toHaveCount(1);

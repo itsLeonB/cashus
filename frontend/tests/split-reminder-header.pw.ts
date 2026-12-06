@@ -3,6 +3,8 @@ import { test, expect } from "./fixtures";
 test("friend card keeps aligned balances and usable actions at narrow widths and 200% text", async ({ page, servers }) => {
   await page.goto(servers.absent + "friends/friendship");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test Friend");
+  // Pin the fallback font: CI's wider system font changes the fixed-width wrap points.
+  await page.addStyleTag({ content: 'body, .font-display { font-family: Arial, sans-serif; }' });
   await expect(page.locator("[data-reminder-inbox]")).toHaveAttribute("aria-label", /1 received open/);
   expect(await page.locator("h1").evaluate(heading => {
     const content = heading.closest<HTMLElement>(".p-4")!;

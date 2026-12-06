@@ -1,0 +1,121 @@
+import { test as base, expect } from "@playwright/test";
+import { createServer, type ViteDevServer } from "vite";
+import react from "@vitejs/plugin-react-swc";
+import tailwindcss from "@tailwindcss/vite";
+import path from "node:path";
+import { z } from "zod";
+
+export { expect };
+export const reminderBody = z.object({ description: z.string(), mealDate: z.string().nullable() });
+export type ReminderBody = z.infer<typeof reminderBody>;
+type Call = { path: string; method: string; body: unknown; headers: Record<string, string> };
+export type MockApi = {
+  calls: Call[];
+  fail: number;
+  hold: boolean;
+  release: () => void;
+  completed: number;
+  name: string;
+  balances: Record<string, { netBalance: string }>;
+  longNames: boolean;
+};
+
+type Servers = Record<"absent" | "empty" | "configured", string>;
+export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
+  // Playwright requires destructuring for fixture dependency discovery.
+  // oxlint-disable-next-line no-empty-pattern
+  servers: [async ({}, use) => {
+    const running: ViteDevServer[] = [];
+    const urls: Servers = { absent: "", empty: "", configured: "" };
+    try {
+      for (const key of ["absent", "empty", "configured"] as const) {
+        // Ignore both .env files and exported VITE_* values, including future keys.
+        const server = await createServer({
+          configFile: false, envDir: false, envPrefix: [], mode: "browser-test",
+          cacheDir: `node_modules/.vite-browser-${key}`,
+          define: Object.fromEntries(Object.entries({
+            MODE: "browser-test", DEV: true, PROD: false, SSR: false, BASE_URL: "/",
+            VITE_APP_ENV: "test", VITE_API_BASE_URL: "http://cashus-api.invalid/api",
+            VITE_SITE_URL: "http://cashus-browser.invalid",
+            VITE_VAPID_PUBLIC_KEY: key === "absent" ? undefined : key === "empty" ? "" : "AQID",
+            VITE_FARO_COLLECTOR_URL: undefined, VITE_FLAGSMITH_ENVIRONMENT_ID: undefined,
+            VITE_TURNSTILE_SITE_KEY: undefined, VITE_USERJOT_PROJECT_ID: undefined,
+            VITE_SUBSCRIPTION_PURCHASE_ENABLED: "false", VITE_SUPPORT_EMAIL: "support@example.test",
+          }).map(([name, value]) => [`import.meta.env.${name}`, JSON.stringify(value) ?? "undefined"])),
+          plugins: [react(), tailwindcss()],
+          resolve: { alias: { "@": path.resolve("src") } },
+          server: { host: "127.0.0.1", port: 0, hmr: false },
+        });
+        running.push(server);
+        await server.listen();
+        const url = server.resolvedUrls?.local[0];
+        if (!url) throw new Error("Vite did not expose a local URL");
+        urls[key] = url;
+      }
+      await use(urls);
+    } finally { await Promise.all(running.map(server => server.close())); }
+  }, { scope: "worker" }],
+  api: [async ({ context, servers }, use) => {
+    const api: MockApi = {
+      calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
+      name: "Test Friend", balances: { IDR: { netBalance: "1000000" } }, longNames: false,
+    };
+    const unexpected: string[] = [];
+    let sent: (ReminderBody & { id: string; senderProfileId: string; status: string })[] = [];
+    await context.addInitScript(() => localStorage.setItem("csrfToken", "fixture-only"));
+    await context.route("**/*", async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const method = request.method();
+      if (url.origin !== "http://cashus-api.invalid") {
+        if (Object.values(servers).some(base => url.origin === new URL(base).origin) && !["fetch", "xhr"].includes(request.resourceType())) {
+          await route.continue(); return;
+        }
+        if (!["fonts.googleapis.com", "cdn.userjot.com", "va.vercel-scripts.com"].includes(url.hostname)) {
+          unexpected.push(`${method} ${url.origin}${url.pathname}`);
+        }
+        await route.abort(); return;
+      }
+      let body: unknown = null;
+      if (request.postData()) body = JSON.parse(request.postData() ?? "null");
+      const pathname = url.pathname;
+      api.calls.push({ path: pathname, method, body, headers: request.headers() });
+      const json = async (data: unknown, status = 200) => route.fulfill({ status, json: { data } });
+      if (pathname === "/api/v1/friendships/friend/split-reminders" && ["GET", "POST"].includes(method)) {
+        await route.fulfill({ status: 404, json: { detail: "Friendship not found" } }); return;
+      }
+      if (/^\/api\/v1\/friendships\/(friendship|second)\/split-reminders$/.test(pathname)) {
+        if (method === "GET") {
+          await json([...sent, { id: "a", senderProfileId: "friend", status: "OPEN", description: "Dinner", mealDate: null }, { id: "b", senderProfileId: "me", status: "OPEN", description: "Lunch", mealDate: null }]); return;
+        }
+        if (method === "POST") {
+          const data = reminderBody.parse(body);
+          if (api.hold) await new Promise<void>(resolve => { api.release = resolve; });
+          api.completed++;
+          if (api.fail) {
+            await route.fulfill({ status: api.fail, json: { detail: api.fail === 409 ? "This meal already has an open reminder." : "Lost response" } }); return;
+          }
+          sent = [{ ...data, id: "sent", senderProfileId: "me", status: "OPEN" }];
+          await json(sent[0]); return;
+        }
+      }
+      if (pathname === "/api/v1/push/subscribe" && method === "POST") {
+        await route.fulfill({ status: 204 }); return;
+      }
+      if (method === "GET") {
+        if (pathname === "/api/v1/profile") {
+          await json({ id: "me", name: api.longNames ? "Alexandria Extremely Long Name" : "Me", email: "me@example.test", isOnboarded: true, homeCurrency: "IDR", currentSubscription: { limits: { uploads: { canUpload: true, daily: { limit: 0 }, monthly: { limit: 0 } } } } }); return;
+        }
+        if (/^\/api\/v1\/friendships\/(friendship|second|anonymous)$/.test(pathname)) {
+          await json({ friend: { profileId: "friend", name: api.name, type: pathname.endsWith("anonymous") ? "ANON" : "REAL", slug: "test-friend", createdAt: "2026-01-01T00:00:00Z" }, balancesPerCurrency: api.balances }); return;
+        }
+        if (pathname === "/api/v1/debts/summary") { await json(api.balances); return; }
+        if (["/api/v1/notifications", "/api/v1/debts/recent", "/api/v1/group-expenses/recent", "/api/v1/friendships", "/api/v1/debts", "/api/v1/expenses", "/api/v1/transactions", "/api/v1/currencies", "/api/v1/transfer-methods", "/api/v1/profile/transfer-methods"].includes(pathname)) { await json([]); return; }
+      }
+      unexpected.push(`${method} ${pathname}`);
+      await route.abort();
+    });
+    await use(api);
+    expect(unexpected, "Unexpected requests (no API or external network escape allowed)").toEqual([]);
+  }, { auto: true }],
+});

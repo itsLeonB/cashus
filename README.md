@@ -19,7 +19,7 @@ Run `make check-plan` to see which checks your changes need. `scripts/checks.jso
 | --- | --- |
 | `make setup-tools` | Install shared check tools and frozen frontend dependencies |
 | `make check-plan` | Show selected checks without running them |
-| `make check-quick` | Check formatting, mechanical rules, and lint |
+| `make check-quick` | Check formatting, mechanical rules, lint, and frontend types, unit/component tests, and build |
 | `make check` | Run the full selected plan, including tests, builds, and security |
 | `make install-git-hooks` | Install quick pre-commit checks |
 | `make check CHECK_ARGS='--all'` | Run every check, regardless of changed paths |
@@ -72,9 +72,19 @@ Run `cd frontend && bun run check:unused` for an advisory Knip report of unused 
 
 Pass reviewers the receipt from `--results`, its exact commit SHA, and the command. Commit first, rerun affected checks, and give reviewers that receipt. Results from a different SHA or input hash do not count. The receipt includes each command, scope, exit status, and elapsed time. Each receipt stores failed-check logs in its own `<receipt>.logs` directory. Reviewers reuse matching results and run focused checks for suspected faults instead of repeating full suites. CI runs its own checks; local receipts do not bypass them.
 
-### Frontend command dependency
+### Frontend verification
 
-[CASH-41](https://youtrack.rleonb.com/issue/CASH-41) owns `bun run typecheck`, `bun run lint:browser`, and `bun run test:browser`. Add those commands to the shared plan when CASH-41 defines them. Until then, the plan keeps the existing frontend lint, Bun tests, build, and quality checks; it does not invoke undefined scripts or install another browser-test system.
+Run the full frontend checks locally with the same check definitions as CI:
+
+```sh
+make check CHECK_ARGS='--all --scope frontend'
+```
+
+Install the matching Chromium browser first: `cd frontend && bunx --no-install playwright install --with-deps chromium`. Linux system dependencies can require sudo. CI runs this installation after frozen package installation.
+
+Pre-commit runs frontend lint, browser-test lint, application/browser TypeScript checks, Bun unit/component tests, and the production build. Full verification adds Playwright browser tests, unused-code checks, and API-codegen drift checks. Missing browsers and failing browser tests fail verification. No pre-push hook runs these checks; run full verification before pushing.
+
+CI uploads the check receipt, Playwright HTML report, and failure screenshots/traces. See [frontend test commands](frontend/README.md) for targeted runs and coverage.
 
 `make install-language-servers` installs the Go and TypeScript language servers used by Serena MCP.
 

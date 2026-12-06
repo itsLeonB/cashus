@@ -50,9 +50,25 @@ Cashus is a modern web application designed to make financial interactions with 
 ## Development and Building
 
 - `bun dev`: Start development server
-- `bun build`: Create production build
+- `bun run build`: Create production build
 - `bun lint`: Run oxlint for code quality
 - `bun preview`: Preview the production build locally
+
+## Browser testing
+
+Run Playwright from `frontend/`. Tests need no backend or production credentials.
+
+1. Run `bun install --frozen-lockfile`
+2. Install the matching browser: `bunx playwright install --with-deps chromium`
+3. Run all browser checks: `bun run test:browser`
+
+For one suite, run `bun run test:browser split-reminders.pw.ts`. Run `bun run typecheck` for app and browser TypeScript plus browser safety lint. Run `bun run lint:browser` for browser lint alone.
+
+Bun keeps unit and component tests: run `bun test`. Browser files use `.pw.ts`, which Bun does not discover. Browser fixtures mock HTTP, push and time boundaries, not app internals. They ignore local env files and exported Vite values, reject unknown API calls, and block external network access.
+
+Open `playwright-report/index.html` after a run, or run `bunx playwright show-report`. Failed tests save screenshots and traces in `test-results/`. Open a trace with `bunx playwright show-trace test-results/<failed_test>/trace.zip`. Missing Chromium fails the command; tests never skip browser coverage.
+
+Use `make check CHECK_ARGS="--scope frontend --all"` from the repo root for the shared full local/CI check plan. For retained cases, read the [browser coverage checklist](docs/browser-coverage.md).
 
 ## License
 

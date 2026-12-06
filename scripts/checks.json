@@ -1,6 +1,6 @@
 {
   "rules": [
-    {"paths": [".python-version", ".uv-version", "scripts/python.sh", "scripts/setup-tools.sh", "scripts/push.sh", "scripts/checks.py", "scripts/checks.json", "scripts/git-pre-*.sh", ".github/actions/check-plan/**", ".github/actions/setup-python/**", "Makefile"], "scopes": ["backend", "frontend", "scripts", "preview"]},
+    {"paths": [".python-version", ".uv-version", "scripts/python.sh", "scripts/setup-tools.sh", "scripts/checks.py", "scripts/checks.json", "scripts/git-pre-*.sh", ".github/actions/check-plan/**", ".github/actions/setup-python/**", "Makefile"], "scopes": ["backend", "frontend", "scripts", "preview"]},
     {"paths": ["backend/openapi.json"], "scopes": ["backend", "frontend"]},
     {"paths": ["backend/**", ".github/actions/setup-go/**", ".github/workflows/backend-ci.yml"], "scopes": ["backend"]},
     {"paths": ["frontend/**", ".github/actions/setup-bun/**", ".github/workflows/frontend-ci.yml"], "scopes": ["frontend"]},

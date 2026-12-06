@@ -17,7 +17,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = {"backend", "frontend", "scripts", "preview"}
-ZERO = "0" * 40
 
 
 def git(*args):
@@ -46,31 +45,6 @@ def changes(args):
             return diff(git("merge-base", base, args.head), args.head)
         except subprocess.CalledProcessError:
             return None
-    if args.pre_push:
-        paths = set()
-        all_checks = False
-        args.pushes_commits = False
-        for line in sys.stdin:
-            fields = line.split()
-            if len(fields) != 4:
-                raise ValueError("invalid pre-push input: expected four fields")
-            _, local, _, remote = fields
-            if local == ZERO:
-                continue
-            args.pushes_commits = True
-            if git("rev-parse", local + "^{commit}") != git("rev-parse", "HEAD"):
-                raise ValueError("pre-push must check the current HEAD; check out the pushed commit first")
-            if git("status", "--porcelain"):
-                raise ValueError("pre-push requires a clean worktree so checks match the pushed commit")
-            if remote == ZERO:
-                all_checks = True
-                continue
-            try:
-                paths.update(diff(remote, local))
-            except subprocess.CalledProcessError:
-                # A remote tip missing locally must not skip checks.
-                all_checks = True
-        return None if all_checks else paths
     if args.staged:
         return names("diff", "--cached", "--no-renames", "--name-only", "-z")
     if args.base:
@@ -185,7 +159,6 @@ def main():
     source.add_argument("--ci", action="store_true", help="read the GitHub event base; missing history selects all checks")
     source.add_argument("--base")
     source.add_argument("--staged", action="store_true")
-    source.add_argument("--pre-push", action="store_true")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--phase", choices=("quick", "full"), default="full")
     parser.add_argument("--scope", choices=sorted(SCOPES), action="append")
@@ -225,8 +198,6 @@ def main():
         if args.staged and paths & names("diff", "--name-only", "-z"):
             raise ValueError("staged files have unstaged edits; stage or stash those edits before checking")
         before = fingerprint()
-        if args.pre_push and args.pushes_commits and git("status", "--porcelain"):
-            raise ValueError("pre-push requires a clean worktree so checks match the pushed commit")
         receipt = {"sha": plan["sha"], "input_sha256": before, "phase": args.phase,
                    "invocation": sys.argv[1:], "paths": plan["paths"], "checks": []}
         prerequisites = {check["id"]: missing_tools(check) for check in checks if check["selected"]}

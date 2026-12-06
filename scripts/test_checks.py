@@ -19,7 +19,7 @@ class CheckPlanTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / "scripts").mkdir()
-        for name in ("checks.py", "checks.json", "git-pre-push.sh", "git-pre-commit.sh", "python.sh", "push.sh"):
+        for name in ("checks.py", "checks.json", "git-pre-commit.sh", "python.sh"):
             path = SOURCE / "scripts" / name
             if path.exists():
                 shutil.copy(path, self.root / "scripts" / name)
@@ -58,6 +58,42 @@ class CheckPlanTest(unittest.TestCase):
     def selected_scopes(self, plan):
         return {check["scope"] for check in plan["checks"] if check["selected"]}
 
+    def test_hook_installation_removes_legacy_prepush_but_keeps_precommit(self):
+        hooks = self.root / ".git/hooks"
+        legacy = hooks / "pre-push"
+        legacy.write_text("#!/bin/sh\nexit 99\n")
+        legacy.chmod(0o755)
+        result = subprocess.run(["make", "install-git-hooks"], cwd=self.root,
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(legacy.exists())
+        self.assertEqual((hooks / "pre-commit").read_text(),
+                         (SOURCE / "scripts/git-pre-commit.sh").read_text())
+
+    def test_full_verification_runs_all_checks_before_a_separate_plain_push(self):
+        self.fake_commands("backend-standards")
+        receipt = self.root / ".git/full.json"
+        result = subprocess.run(["make", "check", f"CHECK_ARGS=--all --results {receipt}"],
+                                cwd=self.root, text=True, capture_output=True, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        evidence = json.loads(receipt.read_text())
+        self.assertTrue(all(check["selected"] for check in evidence["checks"]))
+        self.assertEqual({check["scope"] for check in evidence["checks"]},
+                         {"backend", "frontend", "scripts", "preview"})
+        self.assertTrue(evidence["inputs_unchanged"])
+        self.assertEqual(next(c for c in evidence["checks"] if c["id"] == "backend-standards")["exit_code"], 9)
+        installed = subprocess.run(["make", "install-git-hooks"], cwd=self.root,
+                                   text=True, capture_output=True, timeout=15)
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        remote = self.root / ".git/destination.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+        pushed = subprocess.run(["git", "push", str(remote), "HEAD:refs/heads/test"], cwd=self.root,
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(pushed.returncode, 0, pushed.stdout + pushed.stderr)
+        destination = subprocess.check_output(["git", "--git-dir=" + str(remote),
+                                               "rev-parse", "refs/heads/test"], text=True).strip()
+        self.assertEqual(destination, self.git("rev-parse", "HEAD").strip())
+
     def test_documentation_does_not_select_builds(self):
         self.commit("docs/usage.md", "guide")
         plan = self.plan("--base", self.base)
@@ -92,7 +128,7 @@ class CheckPlanTest(unittest.TestCase):
             ("scripts/checks.json", {"backend", "frontend", "scripts", "preview"}),
             (".github/actions/setup-python/action.yml", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/setup-tools.sh", {"backend", "frontend", "scripts", "preview"}),
-            ("scripts/push.sh", {"backend", "frontend", "scripts", "preview"}),
+            ("scripts/git-pre-commit.sh", {"backend", "frontend", "scripts", "preview"}),
             ("scripts/preview.py", {"scripts", "preview"}),
             ("infra/preview/versions.tf", {"scripts", "preview"}),
             ("frontend/tsconfig.app.json", {"frontend"}),
@@ -102,7 +138,7 @@ class CheckPlanTest(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 # Use a fresh commit range without replacing the runnable policy file.
-                self.commit(path if path != "scripts/checks.json" else "scripts/git-pre-push.sh", "fixture")
+                self.commit(path if path != "scripts/checks.json" else "scripts/python.sh", "fixture")
                 plan = self.plan("--base", "HEAD~1")
                 self.assertEqual(self.selected_scopes(plan), expected)
 
@@ -114,18 +150,12 @@ class CheckPlanTest(unittest.TestCase):
         self.git("add", path)
         staged = self.plan("--staged")
         self.git("commit", "-qm", "change shared CI plan")
-        head = self.git("rev-parse", "HEAD").strip()
         local = self.plan("--base", self.base)
-        pushed = self.cli("--plan", "--pre-push",
-                          input=f"refs/heads/test {head} refs/heads/test {self.base}\n")
-        self.assertEqual(pushed.returncode, 0, pushed.stderr)
         event = self.root / ".git/event.json"
         event.write_text(json.dumps({"before": self.base}))
         ci = self.cli("--plan", "--ci", env={"GITHUB_EVENT_PATH": str(event)})
         self.assertEqual(ci.returncode, 0, ci.stderr)
-        for entrypoint, plan in (("local", local), ("staged", staged),
-                                 ("pre-push", json.loads(pushed.stdout)),
-                                 ("CI", json.loads(ci.stdout))):
+        for entrypoint, plan in (("local", local), ("staged", staged), ("CI", json.loads(ci.stdout))):
             with self.subTest(entrypoint=entrypoint):
                 self.assertEqual(self.selected_scopes(plan), {"backend", "frontend", "scripts", "preview"})
                 self.assertEqual(plan["checks"], local["checks"])
@@ -141,40 +171,9 @@ class CheckPlanTest(unittest.TestCase):
         self.git("commit", "-qm", "delete")
         self.assertEqual(self.selected_scopes(self.plan("--base", "HEAD~1")), {"frontend"})
 
-    def test_first_push_checks_every_scope_and_branch_deletion_checks_none(self):
-        head = self.git("rev-parse", "HEAD").strip()
-        zero = "0" * 40
-        first = self.cli("--plan", "--pre-push", input=f"refs/heads/new {head} refs/heads/new {zero}\n")
-        self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertEqual(self.selected_scopes(json.loads(first.stdout)), {"backend", "frontend", "scripts", "preview"})
-        deletion = self.cli("--plan", "--pre-push", input=f"refs/heads/old {zero} refs/heads/old {head}\n")
-        self.assertEqual(deletion.returncode, 0, deletion.stderr)
-        self.assertEqual(self.selected_scopes(json.loads(deletion.stdout)), set())
-        self.assertNotEqual(self.cli("--pre-push", input="bad input\n").returncode, 0)
-
-    def test_deletion_only_push_allows_unrelated_dirty_files(self):
-        self.commit("backend/model.go", "committed")
-        head = self.git("rev-parse", "HEAD").strip()
-        (self.root / "backend/model.go").write_text("unrelated local edit")
-        zero = "0" * 40
-        deletion = f"refs/heads/old {zero} refs/heads/old {head}\n"
-        result = self.cli("--pre-push", input=deletion)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("RUN ", result.stdout)
-        update = f"refs/heads/test {head} refs/heads/test {self.base}\n"
-        for refs in (update, deletion + update):
-            with self.subTest(refs=refs):
-                result = self.cli("--pre-push", input=refs)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("pre-push requires a clean worktree", result.stderr)
-
-    def test_local_staged_push_and_ci_selection_match(self):
+    def test_local_staged_and_ci_selection_match(self):
         self.commit("backend/model.go", "fixture")
-        head = self.git("rev-parse", "HEAD").strip()
         local = self.plan("--base", self.base)
-        pushed = self.cli("--plan", "--pre-push", input=f"refs/heads/test {head} refs/heads/test {self.base}\n")
-        self.assertEqual(pushed.returncode, 0, pushed.stderr)
-        self.assertEqual(local["checks"], json.loads(pushed.stdout)["checks"])
         output = self.root / ".git/ci-output"
         ci = self.plan("--base", self.base, "--github-output", str(output))
         self.assertEqual(local["checks"], ci["checks"])
@@ -287,24 +286,7 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("./helper", result.stderr)
 
-    def test_prepush_records_bootstrap_failure_without_a_check_receipt(self):
-        self.fake_commands()
-        (self.root / ".tools").unlink()
-        directory = self.root / ".tools/bin"
-        directory.mkdir(parents=True)
-        uv = directory / "uv"
-        uv.write_text("#!/bin/sh\necho 'uv 0.0.0'\n")
-        uv.chmod(0o755)
-        result = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
-                                input="", capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 1)
-        attempts = list((self.root / ".git/check-results").glob("pre-push.*"))
-        self.assertEqual(len(attempts), 1)
-        self.assertEqual((attempts[0] / "hook-exit-code").read_text().strip(), "1")
-        self.assertEqual((attempts[0] / "sha").read_text().strip(), self.git("rev-parse", "HEAD").strip())
-        self.assertFalse((attempts[0] / "checks.json").exists())
-
-    def test_prepush_saves_failure_output_and_exact_hook_exit(self):
+    def test_full_verification_saves_failure_output_and_exact_exit_code(self):
         self.fake_commands()
         policy_path = self.root / "scripts/checks.json"
         policy = json.loads(policy_path.read_text())
@@ -314,105 +296,15 @@ class CheckPlanTest(unittest.TestCase):
         self.git("add", "scripts/checks.json")
         self.git("commit", "-qm", "failing command fixture")
         head = self.git("rev-parse", "HEAD").strip()
-        result = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
-                                input=f"refs/heads/test {head} refs/heads/test {self.base}\n",
-                                text=True, capture_output=True, timeout=15)
+        path = self.root / ".git/full.json"
+        result = self.cli("--all", "--results", str(path))
         self.assertEqual(result.returncode, 1)
-        attempts = list((self.root / ".git/check-results").glob("pre-push.*"))
-        self.assertEqual(len(attempts), 1)
-        receipt = json.loads((attempts[0] / "checks.json").read_text())
+        receipt = json.loads(path.read_text())
         self.assertEqual(receipt["sha"], head)
-        self.assertEqual((attempts[0] / "hook-exit-code").read_text().strip(), "1")
         failed = next(c for c in receipt["checks"] if c["id"] == "backend-format")
         self.assertEqual(failed["exit_code"], 9)
         self.assertIn("failure evidence", Path(failed["output_log"]).read_text())
         self.assertEqual(Path(failed["output_log"]).stat().st_mode & 0o777, 0o600)
-
-    def test_push_wrapper_records_transport_failure_after_successful_hook(self):
-        self.fake_commands()
-        head = self.git("rev-parse", "HEAD").strip()
-        directory = self.root / ".git/fake-bin"
-        directory.mkdir()
-        real_git = shutil.which("git")
-        wrapper = directory / "git"
-        wrapper.write_text(f'''#!{sys.executable}
-import os, subprocess, sys
-if sys.argv[1:2] != ['push']:
-    os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
-result = subprocess.run(['sh', 'scripts/git-pre-push.sh'],
-                        input='refs/heads/test {head} refs/heads/test {self.base}\\n', text=True)
-sys.exit(result.returncode or 23)
-''')
-        wrapper.chmod(0o755)
-        result = subprocess.run(["sh", "scripts/push.sh"], cwd=self.root,
-                                env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"]},
-                                capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 23, result.stdout + result.stderr)
-        attempts = list((self.root / ".git/check-results").glob("push.*"))
-        self.assertEqual(len(attempts), 1)
-        hooks = list(attempts[0].glob("hook.*"))
-        self.assertEqual(len(hooks), 1)
-        self.assertEqual((hooks[0] / "hook-exit-code").read_text().strip(), "0")
-        self.assertEqual((attempts[0] / "git-exit-code").read_text().strip(), "23")
-        self.assertEqual((attempts[0] / "sha").read_text().strip(), head)
-
-    def test_hook_does_not_pass_its_receipt_directory_to_checks(self):
-        self.fake_commands()
-        policy_path = self.root / "scripts/checks.json"
-        policy = json.loads(policy_path.read_text())
-        policy["checks"][0]["command"] = [sys.executable, "-c",
-            "import os,sys; sys.exit(9 if 'CASHUS_PUSH_RESULTS' in os.environ else 0)"]
-        policy_path.write_text(json.dumps(policy))
-        self.git("add", "scripts/checks.json")
-        self.git("commit", "-qm", "receipt inheritance fixture")
-        head = self.git("rev-parse", "HEAD").strip()
-        attempt = self.root / ".git/outer-attempt"
-        attempt.mkdir()
-        result = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
-                                env={**os.environ, "CASHUS_PUSH_RESULTS": str(attempt)},
-                                input=f"refs/heads/test {head} refs/heads/test {self.base}\n",
-                                capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_each_push_url_keeps_its_own_hook_failure_evidence(self):
-        self.fake_commands()
-        policy_path = self.root / "scripts/checks.json"
-        policy = json.loads(policy_path.read_text())
-        policy["checks"][0]["command"] = [sys.executable, "-c", """
-from pathlib import Path
-import sys
-marker = Path('.git/first-hook-finished')
-if not marker.exists():
-    marker.touch()
-    print('first hook failure evidence')
-    sys.exit(9)
-"""]
-        policy_path.write_text(json.dumps(policy))
-        self.git("add", "scripts/checks.json")
-        self.git("commit", "-qm", "multiple push URLs fixture")
-        shutil.copy(self.root / "scripts/git-pre-push.sh", self.root / ".git/hooks/pre-push")
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        remotes = [Path(tmp.name) / name for name in ("first.git", "second.git")]
-        for remote in remotes:
-            subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
-        self.git("remote", "add", "pair", str(remotes[0]))
-        for remote in remotes:
-            self.git("remote", "set-url", "--add", "--push", "pair", str(remote))
-        result = subprocess.run(["sh", "scripts/push.sh", "pair", "HEAD:refs/heads/test"],
-                                cwd=self.root, capture_output=True, text=True, timeout=20)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        attempts = list((self.root / ".git/check-results").glob("push.*"))
-        self.assertEqual(len(attempts), 1)
-        self.assertEqual((attempts[0] / "git-exit-code").read_text().strip(), "1")
-        hooks = list(attempts[0].glob("hook.*"))
-        self.assertEqual(len(hooks), 2)
-        self.assertEqual(sorted((hook / "hook-exit-code").read_text().strip() for hook in hooks), ["0", "1"])
-        failed = next(hook for hook in hooks if (hook / "hook-exit-code").read_text().strip() == "1")
-        receipt = json.loads((failed / "checks.json").read_text())
-        check = next(c for c in receipt["checks"] if c["id"] == "backend-format")
-        self.assertEqual(check["exit_code"], 9)
-        self.assertIn("first hook failure evidence", Path(check["output_log"]).read_text())
 
     def test_success_is_silent_even_when_a_check_writes_to_stderr(self):
         self.fake_commands()
@@ -481,7 +373,7 @@ if not marker.exists():
         self.assertNotIn("PASSED ", result.stdout)
         self.assertNotIn("SKIPPED ", result.stdout)
 
-    def test_failures_record_pass_fail_skip_and_block_the_push(self):
+    def test_failures_record_pass_fail_skip_for_local_and_ci_checks(self):
         self.fake_commands("backend-standards")
         base = self.git("rev-parse", "HEAD").strip()
         self.commit("backend/model.go", "fixture")
@@ -495,13 +387,6 @@ if not marker.exists():
         self.assertEqual(states["frontend-lint"], "skipped")
         self.assertEqual(receipt["sha"], self.git("rev-parse", "HEAD").strip())
         self.assertTrue(receipt["inputs_unchanged"])
-        head = receipt["sha"]
-        hook = subprocess.run(["sh", "scripts/git-pre-push.sh"], cwd=self.root,
-                              env={**os.environ, "PYTHON": sys.executable},
-                              input=f"refs/heads/test {head} refs/heads/test {base}\n",
-                              text=True, capture_output=True, timeout=15)
-        self.assertEqual(hook.returncode, 1, hook.stdout + hook.stderr)
-        self.assertIn("FAILED backend-standards", hook.stdout)
         event = self.root / ".git/event.json"
         event.write_text(json.dumps({"before": base}))
         ci = self.cli("--ci", "--phase", "quick", env={"GITHUB_EVENT_PATH": str(event)})
@@ -629,37 +514,6 @@ time.sleep(60)
         check = json.loads(receipt.read_text())["checks"][0]
         self.assertEqual((check["status"], check["exit_code"]), ("failed", 124))
         self.assertGreaterEqual(check["seconds"], 20)
-
-    def test_prepush_rejects_changes_during_initial_fingerprint(self):
-        self.fake_commands()
-        self.commit("backend/model.go", "committed")
-        head = self.git("rev-parse", "HEAD").strip()
-        marker = self.root / ".git/change-during-fingerprint"
-        marker.touch()
-        directory = self.root / ".git/fake-bin"
-        directory.mkdir()
-        real_git = shutil.which("git")
-        wrapper = directory / "git"
-        wrapper.write_text(f"""#!{sys.executable}
-import os
-from pathlib import Path
-import sys
-marker = Path('.git/change-during-fingerprint')
-if sys.argv[1:2] == ['ls-files'] and marker.exists():
-    Path('backend/model.go').write_text('changed during fingerprint')
-    marker.unlink()
-os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
-""")
-        wrapper.chmod(0o755)
-        result = self.cli("--pre-push", "--phase", "quick",
-                          input=f"refs/heads/test {head} refs/heads/test {self.base}\n",
-                          env={"PATH": str(directory) + os.pathsep + os.environ["PATH"]})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("pre-push requires a clean worktree", result.stderr)
-        self.assertNotIn("RUN ", result.stdout)
-        # Local runs still allow the same dirty worktree.
-        local = self.cli("--all", "--phase", "quick")
-        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
 
     def test_changed_inputs_invalidate_a_receipt(self):
         self.fake_commands()

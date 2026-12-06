@@ -21,8 +21,7 @@ Run `make check-plan` to see which checks your changes need. `scripts/checks.jso
 | `make check-plan` | Show selected checks without running them |
 | `make check-quick` | Check formatting, mechanical rules, and lint |
 | `make check` | Run the full selected plan, including tests, builds, and security |
-| `make install-git-hooks` | Install check-only pre-commit and full pre-push hooks |
-| `make push` | Push and save separate hook and Git exit codes |
+| `make install-git-hooks` | Install quick pre-commit checks and remove the old pre-push hook |
 | `make check CHECK_ARGS='--all'` | Run every check, regardless of changed paths |
 
 Run `make setup-tools` while online before checks. It uses the same Python, Go-tool, and OpenTofu installers as CI, then runs the frozen frontend dependency install. Go uses automatic toolchain selection for these `@latest` installs; CI installs the Go version from `backend/go.mod` first.
@@ -35,14 +34,16 @@ Install Go, Bun, Docker, OpenSSL, curl, unzip, sha256sum, and timeout before set
 
 The installers put `golangci-lint`, `gosec`, and OpenTofu in ignored `.tools/bin`; checks call those paths directly. Selected checks declare nested tool prerequisites in `scripts/checks.json`. The runner reports missing executables before running any check. Plan-only commands do not require those tools. Setup and provider installation remain outside the script suite, which needs no sudo.
 
-For example, run the full plan and save its results:
+Run every check after work or before pushing, and save the results:
 
 ```sh
-make check \
-  CHECK_ARGS='--results .check-results/local.json'
+make check CHECK_ARGS='--all --results .check-results/full.json'
+git push
 ```
 
-Local checks compare against the merge-base with `origin/main` and include staged, unstaged, and untracked files. Use `CHECK_ARGS='--base your_base_ref'` to select another base. The pre-commit hook checks staged paths and rejects unstaged edits to those files. Pre-push checks require a clean worktree and the pushed commit at `HEAD`. They check every pushed ref, use all checks for first pushes or missing remote history, and ignore branch deletions. File deletions and renames include both affected scopes.
+Verification runs separately from Git. A failed check returns a nonzero exit code but does not block a later push. CI still checks each PR.
+
+Without `--all`, local checks compare against the merge-base with `origin/main` and include staged, unstaged, and untracked files. Use `CHECK_ARGS='--base your_base_ref'` to select another base. The pre-commit hook checks staged paths and rejects unstaged edits to those files. File deletions and renames include both affected scopes.
 
 | Changed inputs | Selected scopes |
 | --- | --- |
@@ -59,11 +60,9 @@ The shared plan runs `make test-scripts` directly, without network isolation or 
 
 Successful and skipped checks stay silent. Failed checks print their output, command, and exit code. The JSON receipt records `passed`, `failed`, and `skipped` for every check. A failed or timed-out check returns a nonzero exit; later checks still run. The runner never rewrites source files or suppresses security failures. Existing leaf commands (`make lint`, `make test`, and build targets) remain available, but do not select checks by changed paths.
 
-### Push failure evidence
+### Update local hooks
 
-Reinstall hooks with `make install-git-hooks` after updating them. Every `git push` hook saves its commit SHA, check receipt, failed-check logs, and hook exit code under the Git directory returned by `git rev-parse --git-path check-results`. Successful checks stay silent; failed-check logs use private file permissions.
-
-Use `make push`, or `scripts/push.sh` with normal Git push arguments, to also save Git’s exit code. Each hook call gets its own `hook.*` directory under that push attempt, so multiple push URLs retain every result. When all hook exits are `0`, a nonzero Git exit indicates a Git/push failure rather than failed checks. The wrapper does not change remotes, authentication, or hook execution. Bootstrap failures still save the SHA and hook exit code, even when the Python runner cannot start.
+Run `make install-git-hooks` once after updating this checkout. It installs quick pre-commit checks and removes the existing pre-push hook. Use `git push` directly; it runs no repository verification. `make uninstall-pre-push-hook` removes only the old hook if you want to leave pre-commit unchanged.
 
 ### Unused frontend code
 
@@ -71,7 +70,7 @@ Run `cd frontend && bun run check:unused` for an advisory Knip report of unused 
 
 ### Review check results
 
-Pass reviewers the receipt from `--results`, its exact commit SHA, and the command. Commit first, rerun affected checks, and give reviewers that receipt. Results from a different SHA or input hash do not count. The receipt includes each command, scope, exit status, and elapsed time. Each receipt stores failed-check logs in its own `<receipt>.logs` directory. Reviewers reuse matching results and run focused checks for suspected faults instead of repeating full suites. Receipts never bypass pre-push or CI checks.
+Pass reviewers the receipt from `--results`, its exact commit SHA, and the command. Commit first, rerun affected checks, and give reviewers that receipt. Results from a different SHA or input hash do not count. The receipt includes each command, scope, exit status, and elapsed time. Each receipt stores failed-check logs in its own `<receipt>.logs` directory. Reviewers reuse matching results and run focused checks for suspected faults instead of repeating full suites. CI runs its own checks; local receipts do not bypass them.
 
 ### Frontend command dependency
 

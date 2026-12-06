@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
@@ -13,16 +13,23 @@ test.skipIf(!chrome)("live reminder form: keyboard, retries, duplicate guard and
   let socket: WebSocket | undefined;
   try {
     await server.listen();
+    // Regression: Chrome can create this file before it writes the debugging port.
+    await writeFile(join(profile, "DevToolsActivePort"), "");
     browser = Bun.spawn([chrome!, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdout: "ignore", stderr: "pipe" });
     const startupErrors = new Response(browser.stderr).text();
     let port = "";
     const startedAt = performance.now();
     // Cold CI startup can exceed five seconds; leave the remaining test budget for UI assertions.
     while (performance.now() - startedAt < 15000) {
-      try { port = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]; break; } catch {
-        if (browser.exitCode !== null) break;
-        await Bun.sleep(50);
-      }
+      try {
+        const candidate = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
+        if (/^\d+$/.test(candidate) && Number(candidate) > 0 && Number(candidate) <= 65535) {
+          port = candidate;
+          break;
+        }
+      } catch { /* Chrome has not created the port file yet. */ }
+      if (browser.exitCode !== null) break;
+      await Bun.sleep(50);
     }
     if (!port) {
       const reason = browser.exitCode === null ? "startup deadline reached while process alive" : `exited early (${browser.exitCode})`;

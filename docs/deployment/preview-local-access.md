@@ -142,8 +142,26 @@ gh workflow run preview.yml --repo github.com/itsLeonB/cashus --ref main \
 
 ## Run local checks
 
+Prepare the pinned Python runtime with `make setup-python` and OpenTofu 1.12.12 before running the script tests. Set `TOFU` to the pinned binary if needed. Both groups use local fixtures and synthetic credentials, without cloud access or downloads.
+
+| Command | Use |
+| --- | --- |
+| `make test-scripts-fast` | CLI/API fixtures during edits; no OpenTofu needed |
+| `make test-scripts-native` | Required encrypted local-state recovery and HCL checks; fails if OpenTofu is missing or has another version |
+| `make test-scripts` | Full script verification: both groups; fast-only results do not count |
+
+Run both groups before completion:
+
 ```sh
 make test-scripts
-make test-preview
-make test
 ```
+
+`test_script_test_groups.py` injects a failing test into each group and checks that each returns failure. Check the missing-tool failure without changing safety settings:
+
+```sh
+make test-scripts-native TOFU=/missing/tofu
+```
+
+Add native tests to `scripts/test_preview_guard_recovery.py`, or list their test IDs in `scripts/run_script_tests.py`. The group tests check that fast and native tests cover the full suite without overlap. Neither group accepts skipped tests.
+
+`make test-preview` also checks mock-provider plans; prepare its pinned providers before running offline. `make test` runs the app suites and both script groups.

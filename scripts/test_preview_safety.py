@@ -22,7 +22,7 @@ class PreviewSafetyCLITest(unittest.TestCase):
             root = Path(directory)
             (root / "scripts").mkdir()
             (root / "infra/preview").mkdir(parents=True)
-            for name in ("preview.py", "dokploy_diagnostics.py"):
+            for name in ("preview.py", "preview_pr.py", "dokploy_diagnostics.py"):
                 shutil.copyfile(SCRIPT.with_name(name), root / "scripts" / name)
             binary = root / "tofu"
             binary.write_text(f"#!{sys.executable}\n" + '''import json, os, pathlib, sys, time
@@ -32,6 +32,7 @@ command = args[0]
 if command == "version":
  print(json.dumps({"terraform_version":"1.12.12"})); sys.exit(0)
 entry = {"command":command, "args":args, "data":os.environ.get("TF_DATA_DIR"),
+ "inputs": next((json.loads(pathlib.Path(arg.split("=", 1)[1]).read_text()) for arg in args if arg.startswith("-var-file=")), None),
  "cli_args":[k for k in os.environ if k == "TF_CLI_ARGS" or k.startswith("TF_CLI_ARGS_")],
  "session_token_present":"AWS_SESSION_TOKEN" in os.environ,
  "encryption":os.environ.get("TF_ENCRYPTION", "")}
@@ -42,10 +43,15 @@ if command == "init":
   marker = data / "initializing"
   fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
   time.sleep(0.5); os.close(fd); marker.unlink()
+states_path = os.environ.get("PREVIEW_TEST_STATES")
+states = json.loads(pathlib.Path(states_path).read_text()) if states_path else None
 if command == "show":
- print(os.environ.get("PREVIEW_TEST_PLAN", json.dumps({"resource_changes":[
+ plan = json.loads(os.environ.get("PREVIEW_TEST_PLAN", json.dumps({"resource_changes":[
   {"mode":"managed","type":"neon_branch","address":"neon_branch.preview","change":{"actions":["delete"]}},
   {"mode":"managed","type":"terraform_data","address":"terraform_data.database_guard","change":{"actions":["delete"]}}]})))
+ if states is not None:
+  plan["prior_state"] = states[0]
+ print(json.dumps(states[0] if states is not None and len(args) == 2 else plan))
 if command == "output":
  print(json.dumps({"frontend_url":"https://pr-123.example.test"}))
 if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
@@ -60,6 +66,8 @@ if command == os.environ.get("PREVIEW_TEST_FAILURE_COMMAND", "apply"):
    print(json.dumps({"encryption_version":"v0","encrypted_data":"synthetic-recovery-state"}), file=sys.stderr)
    print("Error: Failed to persist state to backend", file=sys.stderr)
   sys.exit(1)
+if command == "apply" and states is not None and len(states) > 1:
+ pathlib.Path(states_path).write_text(json.dumps(states[1:]))
 ''')
             binary.chmod(0o700)
             config = root / "config.json"

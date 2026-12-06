@@ -10,7 +10,7 @@
   },
   "ignorePatterns": [
     "dist",
-    "browser",
+    "tests",
     "playwright.config.ts",
     "playwright-report",
     "test-results",

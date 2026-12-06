@@ -6,15 +6,15 @@ This checklist maps every old assertion at base `f7a6d74a58d38d8842e3670ba2a33f4
 
 | ID | File | Test name |
 | --- | --- | --- |
-| F | `browser/split-reminders.pw.ts` | keyboard send retains fields on errors, retries dates, guards duplicate sends and refreshes lists |
-| D | `browser/split-reminders.pw.ts` | direct links, browser Back, friend isolation and reload clearing retain the right draft |
-| R | `browser/split-reminders.pw.ts` | an older send preserves a newer / same / unchanged draft entry correctly |
-| A | `browser/split-reminders.pw.ts` | anonymous friends cannot open reminders or transfer methods |
-| P | `browser/split-reminders.pw.ts` | drafts stay isolated by profile and friend and clear after success |
-| H | `browser/split-reminder-header.pw.ts` | friend card keeps aligned balances and usable actions at narrow widths and 200% text |
-| L | `browser/split-reminder-header.pw.ts` | long unbroken name fits with balances (three balance cases) |
-| O | `browser/optional-push.pw.ts` | absent key; empty key; configured new; configured existing; unsupported browser |
-| V | `browser/responsive-headers.pw.ts` | dashboard / friends header fits at each width; reminder form fits each width/height |
+| F | `tests/split-reminders.pw.ts` | keyboard send retains fields on errors, retries dates, guards duplicate sends and refreshes lists |
+| D | `tests/split-reminders.pw.ts` | direct links, browser Back, friend isolation and reload clearing retain the right draft |
+| R | `tests/split-reminders.pw.ts` | an older send preserves a newer / same / unchanged draft entry correctly |
+| A | `tests/split-reminders.pw.ts` | anonymous friends cannot open reminders or transfer methods |
+| P | `tests/split-reminders.pw.ts` | drafts stay isolated by profile and friend and clear after success |
+| H | `tests/split-reminder-header.pw.ts` | friend card keeps aligned balances and usable actions at narrow widths and 200% text |
+| L | `tests/split-reminder-header.pw.ts` | long unbroken name fits with balances (three balance cases) |
+| O | `tests/optional-push.pw.ts` | absent key; empty key; configured new; configured existing; unsupported browser |
+| V | `tests/responsive-headers.pw.ts` | dashboard / friends header fits at each width; reminder form fits each width/height |
 
 ## split-reminders.browser.test.ts
 

@@ -28,7 +28,7 @@ Browser checks use Playwright's matching Chromium, not system Chrome or `CHROME_
 - `bun run lint:browser` checks browser files, including explicit `any` and unsafe JSON access.
 - `bun run test:browser` runs browser checks; pass a filename for one suite.
 
-Keep browser specs in `browser/` with the `.pw.ts` suffix so `bun test` does not discover them. Keep HTTP mocks at the network boundary; reject unknown API calls. Use only the isolated test Vite servers in `browser/fixtures.ts`, which ignore local env files and exported Vite values. Read [browser testing](README.md#browser-testing) for report paths and the coverage checklist.
+Keep browser specs in `tests/` with the `.pw.ts` suffix so `bun test` does not discover them. Keep HTTP mocks at the network boundary; reject unknown API calls. Use only the isolated test Vite servers in `tests/fixtures.ts`, which ignore local env files and exported Vite values. Read [browser testing](README.md#browser-testing) for report paths and the coverage checklist.
 
 ## Project Structure
 

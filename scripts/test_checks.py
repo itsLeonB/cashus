@@ -111,7 +111,7 @@ class CheckPlanTest(unittest.TestCase):
         self.assertIn("frontend-tests", selected)
 
     def test_frontend_quick_and_full_checks_match_local_hook_and_ci(self):
-        target = self.root / "frontend/browser/reminders.spec.ts"
+        target = self.root / "frontend/tests/reminders.pw.ts"
         target.parent.mkdir(parents=True)
         target.write_text("browser fixture")
         self.git("add", "frontend")

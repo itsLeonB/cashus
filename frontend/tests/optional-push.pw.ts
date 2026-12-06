@@ -9,7 +9,7 @@ for (const { key, scenario, name } of [
   { key: "configured", scenario: "unsupported", name: "unsupported browser cannot subscribe" },
 ] as const) {
   test(name, async ({ page, servers, api }) => {
-    await page.goto(servers[key] + `browser/__fixtures__/push-notifications.html?${scenario}`);
+    await page.goto(servers[key] + `tests/__fixtures__/push-notifications.html?${scenario}`);
     const state = async () => {
       const raw: unknown = JSON.parse(await page.locator("#push-state").innerText());
       return z.object({ isEnabled: z.boolean(), isSupported: z.boolean() }).parse(raw);

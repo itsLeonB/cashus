@@ -166,7 +166,7 @@ test("anonymous friends cannot open reminders or transfer methods", async ({ pag
 });
 
 test("drafts stay isolated by profile and friend and clear after success", async ({ page, servers }) => {
-  await page.goto(servers.absent + "browser/__fixtures__/draft-isolation.html");
+  await page.goto(servers.absent + "tests/__fixtures__/draft-isolation.html");
   await description(page).fill("Profile A draft");
   await page.getByRole("button", { name: "Switch profile" }).click();
   await expect(description(page)).toHaveValue("");

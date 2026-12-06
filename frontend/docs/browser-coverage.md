@@ -57,11 +57,11 @@ This checklist maps every old assertion at base `f7a6d74a58d38d8842e3670ba2a33f4
 | 209: expect(await evaluate((() => { | H |
 | 223: expect(await evaluate((() => { | H |
 | 240: expect(await evaluate((() => { | H |
-| 251: expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Production draft"); | H |
-| 256: expect(await evaluate("document.querySelector('input[name=description]').value")).toBe(""); | H |
+| 251: expect(await evaluate("document.querySelector('input[name=description]').value")).toBe("Production draft"); | D |
+| 256: expect(await evaluate("document.querySelector('input[name=description]').value")).toBe(""); | D |
 | 286: expect(await evaluate("document.querySelector('input[name=description]').value")).toBe(expected); | R |
 | 287: expect(await evaluate("document.querySelector('input[name=mealDate]').value")).toBe(expectedDate); | R |
-| 297: expect(await evaluate((() => { | R |
+| 297: expect(await evaluate((() => { | L |
 | 315: expect(await evaluate("window.mockCalls.some(c => c.path.includes('/friendships/anonymous/split-reminders'))")).toBe(false); | A |
 | 316: expect(await evaluate("!!document.querySelector('form[aria-label=\"Send split reminder\"]')")).toBe(false); | A |
 | 319: expect(await evaluate("[...document.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === 'Transfer Methods' && b.getClientRects().length > 0)")).toBe(false); | A |

@@ -10,6 +10,10 @@
   },
   "ignorePatterns": [
     "dist",
+    "browser",
+    "playwright.config.ts",
+    "playwright-report",
+    "test-results",
     ".remember",
     "scripts",
     "src/lib/api/schema.gen.ts",

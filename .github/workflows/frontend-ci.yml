@@ -28,8 +28,6 @@ jobs:
     if: needs.selection.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      CHROME_BIN: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,6 +37,9 @@ jobs:
         with:
           working-directory: frontend
       - uses: ./.github/actions/setup-python
+      - name: Install Playwright Chromium and system dependencies
+        working-directory: frontend
+        run: bunx --no-install playwright install --with-deps chromium
       - name: Run shared frontend checks
         run: scripts/python.sh scripts/checks.py --ci --scope frontend --results .check-results/frontend.json
       - name: Upload verification receipt and browser evidence

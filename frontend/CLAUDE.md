@@ -22,7 +22,13 @@ Run commands from `frontend/`:
 - `bun lint` and `bun test` — required before completion. Tests use Bun directly; no package script is needed.
 - `bun run build` — required when the change can affect the production build.
 
-Browser tests need Chrome. CI sets `CHROME_BIN`; report skipped tests rather than counting them as passes.
+Browser checks use Playwright's matching Chromium, not system Chrome or `CHROME_BIN`. Install it with `bunx playwright install --with-deps chromium`; a missing browser must fail.
+
+- `bun run typecheck` checks app source, browser tests and fixtures, then browser safety lint. Bun runs unit/component tests separately.
+- `bun run lint:browser` checks browser files, including explicit `any` and unsafe JSON access.
+- `bun run test:browser` runs browser checks; pass a filename for one suite.
+
+Keep browser specs in `browser/` with the `.pw.ts` suffix so `bun test` does not discover them. Keep HTTP mocks at the network boundary; reject unknown API calls. Use only the isolated test Vite servers in `browser/fixtures.ts`, which ignore local env files and exported Vite values. Read [browser testing](README.md#browser-testing) for report paths and the coverage checklist.
 
 ## Project Structure
 

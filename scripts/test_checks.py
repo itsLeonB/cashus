@@ -110,6 +110,54 @@ class CheckPlanTest(unittest.TestCase):
         self.assertIn("frontend-lint", selected)
         self.assertIn("frontend-tests", selected)
 
+    def test_frontend_quick_and_full_checks_match_local_hook_and_ci(self):
+        target = self.root / "frontend/browser/reminders.spec.ts"
+        target.parent.mkdir(parents=True)
+        target.write_text("browser fixture")
+        self.git("add", "frontend")
+        staged = self.plan("--staged", "--phase", "quick")
+        self.git("commit", "-qm", "browser test fixture")
+        event = self.root / ".git/event.json"
+        event.write_text(json.dumps({"before": self.base}))
+        quick_ids = {"frontend-lint", "frontend-browser-lint", "frontend-typecheck",
+                     "frontend-tests", "frontend-build"}
+        full_ids = quick_ids | {"frontend-browser", "frontend-unused-components", "frontend-openapi"}
+        for phase, expected in (("quick", quick_ids), ("full", full_ids)):
+            local = self.plan("--base", self.base, "--phase", phase)
+            ci = self.cli("--ci", "--plan", "--phase", phase,
+                          env={"GITHUB_EVENT_PATH": str(event)})
+            self.assertEqual(ci.returncode, 0, ci.stderr)
+            self.assertEqual(local["checks"], json.loads(ci.stdout)["checks"])
+            self.assertEqual({c["id"] for c in local["checks"] if c["selected"]}, expected)
+            if phase == "quick":
+                self.assertEqual(local["checks"], staged["checks"])
+
+    def test_frontend_browser_failure_fails_full_verification_but_not_precommit(self):
+        self.fake_commands("frontend-browser")
+        receipt = self.root / ".git/frontend.json"
+        quick = self.cli("--all", "--scope", "frontend", "--phase", "quick")
+        self.assertEqual(quick.returncode, 0, quick.stdout + quick.stderr)
+        full = self.cli("--all", "--scope", "frontend", "--results", str(receipt))
+        self.assertEqual(full.returncode, 1)
+        browser = next(c for c in json.loads(receipt.read_text())["checks"]
+                       if c["id"] == "frontend-browser")
+        self.assertEqual((browser["status"], browser["exit_code"]), ("failed", 9))
+        event = self.root / ".git/event.json"
+        event.write_text(json.dumps({"before": "0" * 40}))
+        ci = self.cli("--ci", "--scope", "frontend",
+                      env={"GITHUB_EVENT_PATH": str(event)})
+        self.assertEqual(ci.returncode, 1)
+        self.assertIn("FAILED frontend-browser (exit 9)", ci.stdout)
+
+    def test_frontend_ci_installs_matching_browser_and_keeps_failure_evidence(self):
+        workflow = (SOURCE / ".github/workflows/frontend-ci.yml").read_text()
+        self.assertIn("bunx --no-install playwright install --with-deps chromium", workflow)
+        self.assertIn("working-directory: frontend", workflow)
+        self.assertIn("if: always()", workflow)
+        self.assertIn("frontend/playwright-report/", workflow)
+        self.assertIn("frontend/test-results/", workflow)
+        self.assertNotIn("CHROME_BIN", workflow)
+
     def test_frontend_plan_only_invokes_defined_package_scripts(self):
         package = json.loads((SOURCE / "frontend/package.json").read_text())
         plan = self.plan("--all", "--scope", "frontend")

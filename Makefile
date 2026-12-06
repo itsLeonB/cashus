@@ -5,7 +5,6 @@ vulncheck vulncheck-backend \
 build-all build-all-backend build-frontend \
 openapi openapi-backend openapi-frontend \
 openapi-check openapi-check-backend openapi-check-frontend \
-uninstall-pre-push-hook \
 install-language-servers
 
 .DEFAULT_GOAL := check
@@ -42,7 +41,7 @@ check-quick:
 check-plan:
 	"$(PYTHON)" scripts/checks.py --plan $(CHECK_ARGS)
 
-install-git-hooks: install-pre-commit-hook uninstall-pre-push-hook
+install-git-hooks: install-pre-commit-hook
 
 install-pre-commit-hook:
 	@hooks=$$(git rev-parse --git-path hooks); mkdir -p "$$hooks"; \
@@ -56,7 +55,7 @@ help:
 	@echo "  make check-python           - Verify the selected Python version and TLS"
 	@echo "  make check / check-quick     - Shared full / quick changed-path checks (Python 3.12+)"
 	@echo "  make check-plan             - Print selected checks without running them"
-	@echo "  make install-git-hooks      - Install quick pre-commit; remove the old pre-push hook"
+	@echo "  make install-git-hooks      - Install quick pre-commit checks"
 	@echo "  make lint                    - Lint backend + frontend"
 	@echo "  make test                    - Test backend + frontend + scripts"
 	@echo "  make test-scripts            - Run fast + required native script tests offline"
@@ -67,7 +66,6 @@ help:
 	@echo "  make build-all               - Build backend binaries + frontend bundle"
 	@echo "  make openapi                 - Regenerate backend/openapi.json and the frontend types generated from it"
 	@echo "  make openapi-check           - Fail if either generated artifact is stale (CASH-17 drift check)"
-	@echo "  make uninstall-pre-push-hook - Remove root git pre-push hook"
 	@echo "  make install-language-servers - Install Go + TypeScript language servers (for Serena MCP)"
 
 lint: lint-backend lint-frontend
@@ -138,10 +136,6 @@ openapi-check-backend:
 
 openapi-check-frontend:
 	cd frontend && bun run codegen:api:check
-
-uninstall-pre-push-hook:
-	@rm -f "$$(git rev-parse --git-path hooks)/pre-push"
-	@echo "Pre-push hook uninstalled successfully!"
 
 install-language-servers:
 	@scripts/install-language-servers.sh

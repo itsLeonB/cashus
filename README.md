@@ -21,7 +21,7 @@ Run `make check-plan` to see which checks your changes need. `scripts/checks.jso
 | `make check-plan` | Show selected checks without running them |
 | `make check-quick` | Check formatting, mechanical rules, and lint |
 | `make check` | Run the full selected plan, including tests, builds, and security |
-| `make install-git-hooks` | Install quick pre-commit checks and remove the old pre-push hook |
+| `make install-git-hooks` | Install quick pre-commit checks |
 | `make check CHECK_ARGS='--all'` | Run every check, regardless of changed paths |
 
 Run `make setup-tools` while online before checks. It uses the same Python, Go-tool, and OpenTofu installers as CI, then runs the frozen frontend dependency install. Go uses automatic toolchain selection for these `@latest` installs; CI installs the Go version from `backend/go.mod` first.
@@ -62,7 +62,7 @@ Successful and skipped checks stay silent. Failed checks print their output, com
 
 ### Update local hooks
 
-Run `make install-git-hooks` once after updating this checkout. It installs quick pre-commit checks and removes the existing pre-push hook. Use `git push` directly; it runs no repository verification. `make uninstall-pre-push-hook` removes only the old hook if you want to leave pre-commit unchanged.
+`make install-git-hooks` installs quick pre-commit checks only. Remove any old pre-push hook locally. Use `git push` directly; it runs no repository verification.
 
 ### Unused frontend code
 

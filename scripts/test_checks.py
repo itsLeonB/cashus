@@ -58,7 +58,7 @@ class CheckPlanTest(unittest.TestCase):
     def selected_scopes(self, plan):
         return {check["scope"] for check in plan["checks"] if check["selected"]}
 
-    def test_hook_installation_removes_legacy_prepush_but_keeps_precommit(self):
+    def test_hook_installation_only_updates_precommit(self):
         hooks = self.root / ".git/hooks"
         legacy = hooks / "pre-push"
         legacy.write_text("#!/bin/sh\nexit 99\n")
@@ -66,7 +66,7 @@ class CheckPlanTest(unittest.TestCase):
         result = subprocess.run(["make", "install-git-hooks"], cwd=self.root,
                                 text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(legacy.exists())
+        self.assertEqual(legacy.read_text(), "#!/bin/sh\nexit 99\n")
         self.assertEqual((hooks / "pre-commit").read_text(),
                          (SOURCE / "scripts/git-pre-commit.sh").read_text())
 

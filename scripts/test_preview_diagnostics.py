@@ -3,6 +3,7 @@
 import json
 import stat
 import subprocess
+import sys
 import unittest
 
 import preview
@@ -38,6 +39,22 @@ class PreviewDiagnosticTest(unittest.TestCase):
 
     def assert_no_artifacts(self, root):
         self.assertFalse(any(p.is_file() for p in (root / ".preview/pr-123").rglob("*")))
+
+    def test_safe_code_survives_an_outer_handler_that_hides_the_exception(self):
+        wrapper = """import os, sys
+sys.path.insert(0, 'scripts')
+import preview
+try:
+    preview.run_tofu(os.environ['TOFU'], '.', ['apply', '-json'], os.environ)
+except preview.PreviewError:
+    print('Outer handler: raw errors withheld.', file=sys.stderr)
+    sys.exit(1)
+"""
+        with self.cli() as (root, env, _):
+            result = self.run_failure(root, env, [sys.executable, "-c", wrapper], json.dumps(diagnostic()))
+            self.assertIn("resource=vercel_alias.preview code=cert_missing", result.stderr)
+            self.assertIn("Outer handler: raw errors withheld.", result.stderr)
+            self.assert_no_artifacts(root)
 
     def test_known_vercel_codes_are_safe_on_plan_and_apply(self):
         for failing_command, address, noun, code in (

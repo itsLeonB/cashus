@@ -715,17 +715,22 @@ def frontend_diagnostic(config, number):
     query = urllib.parse.urlencode({"teamId": settings["vercel_team_id"]})
     headers = {"Authorization": "Bearer " + secret_env("VERCEL_API_TOKEN")}
 
-    def read(route):
+    lookup_status = {}
+
+    def read(label, route):
         try:
             data = json_api("https://api.vercel.com" + route + "?" + query, headers)
+            lookup_status[label] = "ok" if isinstance(data, dict) else "invalid"
             return data if isinstance(data, dict) else {}
-        except PreviewError:
+        except PreviewError as error:
+            match = re.fullmatch(r"API request failed \(HTTP ([0-9]{3})\); response body withheld\.", str(error))
+            lookup_status[label] = "http_" + match[1] if match else "unavailable"
             return {}
 
-    domain = read(f"/v9/projects/{urllib.parse.quote(settings['vercel_project_id'], safe='')}/domains/{host}")
-    dns = read(f"/v6/domains/{host}/config")
-    alias = read(f"/v4/aliases/{host}")
-    certificates = read("/v8/certs")
+    domain = read("project_domain", f"/v9/projects/{urllib.parse.quote(settings['vercel_project_id'], safe='')}/domains/{host}")
+    dns = read("dns", f"/v6/domains/{host}/config")
+    alias = read("alias", f"/v4/aliases/{host}")
+    certificates = read("certificates", "/v8/certs")
     certs = certificates.get("certs")
     valid = None if not isinstance(certs, list) else any(
         isinstance(cert, dict) and isinstance(cert.get("cns"), list)
@@ -733,7 +738,8 @@ def frontend_diagnostic(config, number):
         and type(cert.get("expiresAt")) in (int, float) and cert["expiresAt"] > time.time() * 1000
         for cert in certs)
     configured = dns.get("configuredBy")
-    return {"host": host, "domain_verified": domain.get("verified") is True if domain else None,
+    return {"host": host, "lookup_status": lookup_status,
+            "domain_verified": domain.get("verified") is True if domain else None,
             "routing_branch_matches": domain.get("gitBranch") == ROUTING_BRANCH if domain else None,
             "dns_configured_by": configured if configured in ("CNAME", "A", "http", "dns-01", None) else "unknown",
             "dns_misconfigured": dns.get("misconfigured") is True if dns else None,

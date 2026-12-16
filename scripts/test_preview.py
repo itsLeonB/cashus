@@ -141,7 +141,9 @@ class PreviewDiagnosticTest(unittest.TestCase):
                 patch.object(preview, "frontend_tls_ready", return_value=False), \
                 patch.object(preview, "run_tofu") as tofu:
             result = preview.frontend_diagnostic(config, 100)
-        self.assertEqual(result, {"host": "pr-100.example.test", "domain_verified": True,
+        self.assertEqual(result, {"host": "pr-100.example.test",
+            "lookup_status": {"project_domain": "ok", "dns": "ok", "alias": "ok", "certificates": "ok"},
+            "domain_verified": True,
             "routing_branch_matches": True, "dns_configured_by": "CNAME", "dns_misconfigured": False,
             "http01_supported": True, "alias_matches_project": True, "alias_has_deployment": True,
             "matching_valid_certificate_in_page": True, "more_certificate_pages": False, "tls_ready": False})
@@ -159,7 +161,17 @@ class PreviewDiagnosticTest(unittest.TestCase):
         self.assertIsNone(result["domain_verified"])
         self.assertIsNone(result["alias_has_deployment"])
         self.assertIsNone(result["matching_valid_certificate_in_page"])
+        self.assertEqual(set(result["lookup_status"].values()), {"unavailable"})
         self.assertNotIn("synthetic-", json.dumps(result))
+
+    def test_frontend_diagnostic_reports_only_checked_http_codes(self):
+        config = {"settings": {"vercel_project_id": "fixture-project", "vercel_team_id": "fixture-team"}}
+        errors = [preview.PreviewError("API request failed (HTTP 403); response body withheld.") for _ in range(4)]
+        with patch.object(preview, "secret_env", return_value="synthetic-token"), \
+                patch.object(preview, "json_api", side_effect=errors), \
+                patch.object(preview, "frontend_tls_ready", return_value=False):
+            result = preview.frontend_diagnostic(config, 100)
+        self.assertEqual(set(result["lookup_status"].values()), {"http_403"})
 
     def test_diagnostic_dispatch_cannot_select_mutating_jobs(self):
         workflow = (SCRIPT.parent.parent / ".github/workflows/preview.yml").read_text()
@@ -310,6 +322,15 @@ sys.exit(2)
 
 
 class PlanBoundaryTest(unittest.TestCase):
+    def test_frontend_tls_gate_runs_after_deployment_alias(self):
+        module = (SCRIPT.parent.parent / "infra/preview/main.tf").read_text()
+        gate = re.search(r'(?ms)^resource "terraform_data" "frontend_tls_ready" \{\n(.*?)^\}', module)[1]
+        alias = re.search(r'(?ms)^resource "vercel_alias" "preview" \{\n(.*?)^\}', module)[1]
+        self.assertIn("triggers_replace = [vercel_alias.preview.id]", gate)
+        self.assertNotIn("frontend_tls_ready", alias)
+        self.assertIn('command     = "internal-frontend-tls-ready"', gate)
+        self.assertIn('url = "https://${local.frontend_host}"', gate)
+
     def test_project_domains_require_the_non_deploying_routing_branch(self):
         resource = {"mode": "managed", "type": "vercel_project_domain",
                     "address": "vercel_project_domain.preview",

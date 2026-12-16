@@ -337,7 +337,10 @@ test("registration leaves the chat draft alone; explicit linking starts a blank 
   await expect(page).toHaveURL(/\/friends$/);
   expect(api.linked).toBe(true);
   expect(api.calls.filter(call => call.method !== "GET").map(call => call.path)).toEqual(["/api/v1/profile/associate"]);
-  await navigate(page, "/friends/anonymous");
+  for (const path of ["/api/v1/friendships/anonymous", "/api/v1/friendships/anonymous/split-reminders"]) {
+    expect(await page.evaluate(async path => (await fetch(`http://cashus-api.invalid${path}`)).status, path)).toBe(404);
+  }
+  await navigate(page, "/friends/friendship");
   await expect(page.getByText("Anonymous", { exact: true })).toBeHidden();
   await expect(page.getByRole("link", { name: "Ask to split a meal", exact: true })).toHaveCount(0);
   await open(page);
@@ -351,8 +354,8 @@ test("registration leaves the chat draft alone; explicit linking starts a blank 
   await expect(page.getByRole("alert")).toHaveText("This meal already has an open reminder.");
   expect(posts(api)).toHaveLength(1);
   expect(reminderBody.parse(posts(api)[0].body)).toEqual({ description: "Explicit in-app lunch", mealDate: null });
-  expect(posts(api)[0].path).toBe("/api/v1/friendships/anonymous/split-reminders");
-  expect(api.calls.filter(call => call.method !== "GET").map(call => call.path)).toEqual(["/api/v1/profile/associate", "/api/v1/friendships/anonymous/split-reminders"]);
+  expect(posts(api)[0].path).toBe("/api/v1/friendships/friendship/split-reminders");
+  expect(api.calls.filter(call => call.method !== "GET").map(call => call.path)).toEqual(["/api/v1/profile/associate", "/api/v1/friendships/friendship/split-reminders"]);
 });
 
 test("drafts stay isolated by profile and friend and clear after success", async ({ page, servers }) => {

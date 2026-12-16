@@ -24,6 +24,7 @@ import urllib.parse
 
 from dokploy_diagnostics import curl_quote, inspect_object, ProbeError
 
+DOKPLOY_VERSION = "v0.31.9"
 ROUTING_BRANCH = "cashus-preview-alias/routing"
 
 PUBLIC_RUNTIME = frozenset("""
@@ -532,8 +533,8 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
         inputs = {"runtime_defaults": {}, "frontend_defaults": {}, "preview_keys": []}
         target = "unused.invalid"
     else:
-        if dokploy_call(endpoint, proxy_key, "settings.getDokployVersion") != "v0.31.4":
-            raise PreviewError("Installed Dokploy version differs from the reviewed v0.31.4 pin.")
+        if dokploy_call(endpoint, proxy_key, "settings.getDokployVersion") != DOKPLOY_VERSION:
+            raise PreviewError(f"Installed Dokploy version differs from the reviewed {DOKPLOY_VERSION} pin.")
         defaults = production_defaults(config, endpoint, proxy_key)
         inputs = preview_inputs(config, defaults, discover_keys(config, endpoint, proxy_key))
         validate_public_values(inputs)

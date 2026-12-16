@@ -222,10 +222,10 @@ def deployments_active(app_id, endpoint, key):
 
 
 def service_absent(app_name, endpoint, key):
-    if preview.dokploy_call(endpoint, key, "settings.getDokployVersion") != "v0.31.4":
+    if preview.dokploy_call(endpoint, key, "settings.getDokployVersion") != preview.DOKPLOY_VERSION:
         raise PreviewError("Service inventory semantics differ from the reviewed Dokploy pin.")
     inventory = preview.dokploy_call(endpoint, key, "swarm.getNodeApps")
-    # v0.31.4 catches errors as []; a nonempty, fully parsed service list proves success.
+    # v0.31.9 catches errors as []; a nonempty, fully parsed service list proves success.
     if not isinstance(inventory, list) or not inventory:
         raise PreviewError("Service inventory is empty or unknown; absence is unverified.")
     names = set()

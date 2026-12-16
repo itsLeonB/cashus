@@ -200,7 +200,7 @@ class PreviewAPIFixture:
         if route in ("deployment.all", "docker.getServiceContainersByAppName"):
             return []
         if route == "settings.getDokployVersion":
-            return "v0.31.4"
+            return "v0.31.9"
         if route == "swarm.getNodeApps":
             return [{"ID": "abcdef123456", "Name": "unrelated-service"}]
         self.test.fail(route)
@@ -598,6 +598,13 @@ class InventoryTest(unittest.TestCase):
 
 
 class StopAccessTest(unittest.TestCase):
+    def test_unreviewed_version_never_proves_service_absence(self):
+        for version in ("v0.31.4", "v0.31.10", None):
+            with self.subTest(version=version), patch.object(preview, "dokploy_call", return_value=version) as api:
+                with self.assertRaisesRegex(preview_pr.PreviewError, "reviewed Dokploy pin"):
+                    preview_pr.service_absent("cashus-pr-123-api-random", "proxy", "key")
+                api.assert_called_once_with("proxy", "key", "settings.getDokployVersion")
+
     def test_stop_inspects_the_task_service_id_not_the_same_named_image(self):
         app = {"applicationId": "app-api", "appName": "cashus-pr-123-api-random"}
         responses = [app, [], [], [{"containerId": "task"}], {"ID": "task", "ServiceID": "service"}, None,
@@ -611,7 +618,7 @@ class StopAccessTest(unittest.TestCase):
 
     def test_failed_first_build_can_clean_up_a_proven_absent_service(self):
         app = {"applicationId": "app-api", "appName": "cashus-pr-123-api-random"}
-        responses = [app, [], [{"status": "error"}], [], "v0.31.4",
+        responses = [app, [], [{"status": "error"}], [], "v0.31.9",
                      [{"ID": "abcdef123456", "Name": "cashus-pr-123-nats-existing"}]]
         with patch.object(preview, "dokploy_call", side_effect=responses) as api:
             preview_pr.stop_access({"app-api": app["appName"]}, 123, "proxy", "key", lambda: None)
@@ -625,7 +632,7 @@ class StopAccessTest(unittest.TestCase):
                        preview_pr.PreviewError("inventory API failure"))
         for inventory in inventories:
             with self.subTest(inventory=inventory):
-                responses = [{"applicationId": "app-api", "appName": name}, [], [], [], "v0.31.4", inventory]
+                responses = [{"applicationId": "app-api", "appName": name}, [], [], [], "v0.31.9", inventory]
                 with patch.object(preview, "dokploy_call", side_effect=responses) as api, self.assertRaises(preview_pr.PreviewError):
                     preview_pr.stop_access({"app-api": name}, 123, "proxy", "key", lambda: None)
                 self.assertFalse(any(call.args[2] == "application.stop" for call in api.call_args_list))

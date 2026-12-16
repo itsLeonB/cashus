@@ -13,6 +13,10 @@ on:
         description: PR number; leave blank to scan open PRs and retained states
         type: string
         default: ""
+      diagnostics_only:
+        description: Check preview prerequisites only; no infrastructure, state or comment changes
+        type: boolean
+        default: false
       cleanup_only:
         description: Only remove verified closed PR resources
         type: boolean
@@ -41,12 +45,28 @@ env:
   CASHUS_PREVIEW_STATE_KEY: ${{ secrets.CASHUS_PREVIEW_STATE_KEY }}
 
 jobs:
+  diagnostics:
+    name: Preview Read-Only Preflight
+    if: >-
+      github.repository == 'itsLeonB/cashus' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.diagnostics_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: ./.github/actions/setup-preview
+      - name: Check prerequisites without provisioning or state access
+        run: scripts/python.sh scripts/preview.py check --config infra/preview/config.local.json
+
   discover:
     name: Preview Environment Provisioning - Discover
     if: >-
       github.repository == 'itsLeonB/cashus' &&
       (github.event_name == 'schedule' ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr == ''))
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.diagnostics_only && inputs.pr == ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -74,7 +94,7 @@ jobs:
     if: >-
       github.repository == 'itsLeonB/cashus' &&
       (github.event_name == 'pull_request_target' ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr != ''))
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.diagnostics_only && inputs.pr != ''))
     runs-on: ubuntu-24.04
     outputs:
       number: ${{ steps.pr.outputs.number }}
@@ -98,7 +118,7 @@ jobs:
     if: >-
       github.repository == 'itsLeonB/cashus' &&
       (github.event_name == 'pull_request_target' ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr != ''))
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.diagnostics_only && inputs.pr != ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

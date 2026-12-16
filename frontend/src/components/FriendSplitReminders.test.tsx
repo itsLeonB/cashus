@@ -24,13 +24,16 @@ test("friend detail reminder section shows sent and received open meals", () => 
   client.clear();
 });
 
-test("anonymous friend gets an explanation and no send controls", () => {
+test("anonymous friend gets a chat form and explanation without an in-app inbox or send controls", () => {
   const client = new QueryClient();
   const html = renderToStaticMarkup(<QueryClientProvider client={client}>
     <MemoryRouter><FriendSplitReminders friendshipId="friendship" friendProfileId="friend" anonymous page /></MemoryRouter>
   </QueryClientProvider>);
-  expect(html).toContain("Split reminders need a real profile.");
-  expect(html).not.toContain("<form");
+  expect(html).toContain("Cashus cannot deliver an in-app reminder until you explicitly link the profiles.");
+  expect(html).toContain('aria-label="Ask to split a meal"');
+  expect(html).not.toContain("Send split reminder");
+  expect(html).not.toContain("Open reminders");
+  expect(html).not.toContain("data-reminder-inbox");
   client.clear();
 });
 

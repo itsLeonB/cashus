@@ -15,7 +15,15 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (page) title.current?.focus(); }, [page]);
   const base = `/friends/${friendshipId}`;
-  if (anonymous) return page ? <div><Link to={base}>Back to friend</Link><h1 ref={title} tabIndex={-1}>Reminders unavailable</h1><p>Split reminders need a real profile.</p></div> : null;
+  if (anonymous) return page ? <div className="flex flex-col gap-6">
+    <Link to={base} className="text-muted-foreground hover:text-foreground">Back to friend</Link>
+    <h1 ref={title} tabIndex={-1} className="text-2xl font-display font-bold">Ask to split a meal</h1>
+    <p>Cashus cannot deliver an in-app reminder until you explicitly link the profiles.</p>
+    <p>Ask in your own chat instead. The chosen chat can see the meal details below. This does not create a Cashus reminder or debt.</p>
+    <SplitReminderForm key="chat" chat draftKey={JSON.stringify(["chat", profileId, friendshipId])} />
+  </div> : <Button asChild variant="outline" className="min-h-11">
+    <Link to={`${base}/reminders`} data-meal-request>Ask to split a meal</Link>
+  </Button>;
   const count = reminders.isSuccess ? reminders.data.filter((r) => r.senderProfileId === friendProfileId && r.status === "OPEN").length : 0;
   if (!page) return <Button asChild variant="outline" className="relative min-h-11 min-w-11 px-3 @min-[36rem]:px-4">
     <Link to={`${base}/reminders`} aria-label={reminders.isSuccess ? `Reminders, ${count} received open` : "Reminders, count unavailable"} data-reminder-inbox>
@@ -29,7 +37,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
     <h1 ref={title} tabIndex={-1} className="text-2xl font-display font-bold">Split reminders</h1>
     <p>Ask the friend who paid to record and split a shared expense. This does not create a debt.</p>
     <Card><CardContent className="space-y-4 pt-6">
-      <SplitReminderForm draftKey={JSON.stringify([profileId, friendshipId])} onSend={async (data) => { await send.mutateAsync(data); }} />
+      <SplitReminderForm key="in-app" draftKey={JSON.stringify([profileId, friendshipId])} onSend={async (data) => { await send.mutateAsync(data); }} />
       <h2 className="font-semibold">Open reminders</h2>
       {reminders.isPending && <p role="status">Loading reminders…</p>}
       {reminders.isError ? <div role="alert">

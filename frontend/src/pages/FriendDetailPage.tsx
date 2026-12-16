@@ -34,7 +34,7 @@ function FriendDetailPageContent() {
   } = useFriendship(friendId || "");
   useEffect(() => {
     if (wasReminderPage.current && !reminderPage && friendship) {
-      document.querySelector<HTMLElement>("[data-reminder-inbox]")?.focus();
+      document.querySelector<HTMLElement>("[data-reminder-inbox], [data-meal-request]")?.focus();
     }
     wasReminderPage.current = reminderPage;
   }, [reminderPage, friendship]);

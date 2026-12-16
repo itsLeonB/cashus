@@ -7,10 +7,9 @@ import type { SendSplitReminder } from "@/lib/api/split-reminders";
 
 const drafts = new Map<string, { description: string; mealDate: string }>();
 
-export function SplitReminderForm({ onSend, draftKey }: Readonly<{
-  onSend: (data: SendSplitReminder) => Promise<void>;
+export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
   draftKey?: string;
-}>) {
+} & ({ chat: true; onSend?: never } | { chat?: false; onSend: (data: SendSplitReminder) => Promise<void> })>) {
   const [description, setDescription] = useState(() => drafts.get(draftKey ?? "")?.description ?? "");
   const [mealDate, setMealDate] = useState(() => drafts.get(draftKey ?? "")?.mealDate ?? "");
   const saveDraft = (description: string, mealDate: string) => {
@@ -19,9 +18,15 @@ export function SplitReminderForm({ onSend, draftKey }: Readonly<{
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  const [preview, setPreview] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const previewElement = useRef<HTMLDivElement>(null);
+  // Alternate identical feedback so screen readers announce retries.
+  const report = (message: string) => setFeedback(previous => previous === message ? `${message}\u00a0` : message);
+  const canShare = !!globalThis.navigator?.share;
   const submission = useRef<{ payload: string; data: SendSplitReminder } | null>(null);
   const busy = useRef(false);
-  return <form aria-label="Send split reminder" className="space-y-3" onSubmit={async (event) => {
+  return <form aria-label={chat ? "Ask to split a meal" : "Send split reminder"} className="flex flex-col gap-3" onSubmit={async (event) => {
     event.preventDefault();
     if (busy.current) return;
     const normalized = description.replace(/\p{White_Space}+/gu, " ").trim();
@@ -40,6 +45,14 @@ export function SplitReminderForm({ onSend, draftKey }: Readonly<{
         payload,
         data: { description: normalized, mealDate: date?.toISOString() ?? null },
       };
+    }
+    if (chat) {
+      const date = mealDate ? new Date(`${mealDate}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+      setPreview(`Thanks for covering ${normalized}${date ? ` on ${date}` : ""}! Can you record the meal and send me the breakdown? A reply here is fine.`);
+      setError("");
+      setFeedback("");
+      requestAnimationFrame(() => previewElement.current?.focus());
+      return;
     }
     busy.current = true;
     setPending(true);
@@ -60,16 +73,42 @@ export function SplitReminderForm({ onSend, draftKey }: Readonly<{
       setPending(false);
     }
   }}>
-    <fieldset disabled={pending} className="space-y-3">
+    <fieldset disabled={pending} className="flex flex-col gap-3">
       <div><Label htmlFor="split-description">Meal description</Label>
         <Input id="split-description" name="description" required value={description}
-          aria-describedby="split-error" onChange={(event) => { setDescription(event.target.value); saveDraft(event.target.value, mealDate); setError(""); }} /></div>
+          aria-describedby="split-error" onChange={(event) => { setDescription(event.target.value); saveDraft(event.target.value, mealDate); setError(""); setPreview(""); setFeedback(""); }} /></div>
       <div><Label htmlFor="split-meal-date">Meal date (optional)</Label>
         <Input id="split-meal-date" name="mealDate" type="date" min="0001-01-01" max="9999-12-31"
-          aria-describedby="split-error" value={mealDate} onChange={(event) => { setMealDate(event.target.value); saveDraft(description, event.target.value); setError(""); }} /></div>
-      <Button type="submit">{pending ? "Sending…" : "Send split reminder"}</Button>
+          aria-describedby="split-error" value={mealDate} onChange={(event) => { setMealDate(event.target.value); saveDraft(description, event.target.value); setError(""); setPreview(""); setFeedback(""); }} /></div>
+      <Button type="submit">{chat ? "Preview message" : pending ? "Sending…" : "Send split reminder"}</Button>
     </fieldset>
     <p id="split-error" role="alert">{error}</p>
-    <p role="status">{success ? "Split reminder sent." : ""}</p>
+    {chat && preview && <div className="flex flex-col gap-3">
+      <h2 className="font-semibold">Message preview</h2>
+      <div ref={previewElement} role="region" aria-label="Message preview" tabIndex={-1} className="break-words rounded-md border p-3">{preview}</div>
+      <p>Already asked? Check your chat first.</p>
+      {!canShare && <p>Device sharing is unavailable. Copy the text and choose your chat.</p>}
+      <div className="flex flex-wrap gap-2">
+        {canShare && <Button type="button" onClick={async () => {
+          try {
+            await navigator.share({ text: preview });
+            report("Check your chat. Cashus cannot confirm delivery.");
+          } catch (cause) {
+            report(cause instanceof DOMException && cause.name === "AbortError"
+              ? "Sharing cancelled or unavailable. Your draft is ready to copy."
+              : "Could not share message. Try again or use Copy text.");
+          }
+        }}>Share message…</Button>}
+        <Button type="button" variant="outline" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(preview);
+            report("Text copied. Paste it into your chosen chat.");
+          } catch {
+            report("Could not copy text. Try Copy text again.");
+          }
+        }}>Copy text</Button>
+      </div>
+    </div>}
+    <p role="status">{chat ? feedback : success ? "Split reminder sent." : ""}</p>
   </form>;
 }

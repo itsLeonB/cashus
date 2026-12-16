@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import ssl
 import shutil
@@ -124,6 +125,36 @@ if command == "apply":
             self.assertTrue((root / ".preview/pr-123").is_dir())
 
 
+class PreviewDiagnosticTest(unittest.TestCase):
+    def test_diagnostic_dispatch_cannot_select_mutating_jobs(self):
+        workflow = (SCRIPT.parent.parent / ".github/workflows/preview.yml").read_text()
+        jobs = dict(re.findall(r"(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)", workflow.split("\njobs:\n", 1)[1]))
+        diagnostic = jobs["diagnostics"]
+        self.assertIn("ref: refs/heads/main", diagnostic)
+        self.assertIn("scripts/python.sh scripts/preview.py check --config infra/preview/config.local.json", diagnostic)
+        self.assertNotIn("preview_pr.py", diagnostic)
+        self.assertNotIn(": write", diagnostic)
+        for event, ref, enabled, pr, selected in (
+            ("workflow_dispatch", "refs/heads/main", True, "", {"diagnostics"}),
+            ("workflow_dispatch", "refs/heads/main", True, "100", {"diagnostics"}),
+            ("workflow_dispatch", "refs/heads/feature", True, "100", set()),
+            ("workflow_dispatch", "refs/heads/main", False, "", {"discover"}),
+            ("workflow_dispatch", "refs/heads/main", False, "100", {"validate-pr", "reconcile"}),
+            ("pull_request_target", "refs/heads/main", False, "", {"validate-pr", "reconcile"}),
+            ("schedule", "refs/heads/main", False, "", {"discover"}),
+        ):
+            with self.subTest(event=event, ref=ref, enabled=enabled, pr=pr):
+                context = {"github": SimpleNamespace(repository="itsLeonB/cashus", event_name=event, ref=ref),
+                           "inputs": SimpleNamespace(diagnostics_only=enabled, pr=pr)}
+                actual = set()
+                for name, body in jobs.items():
+                    condition = re.search(r"(?ms)^    if: >-\n(.*?)^    runs-on:", body)[1]
+                    condition = condition.replace("&&", " and ").replace("||", " or ").replace("!inputs", "not inputs")
+                    if eval(" ".join(condition.split()), {"__builtins__": {}}, context):
+                        actual.add(name)
+                self.assertEqual(actual, selected)
+
+
 class DokployVersionTest(unittest.TestCase):
     def test_check_accepts_reviewed_version_and_rejects_other_versions_before_discovery(self):
         config = {"settings": {"base_domain": "preview.example.test"}}
@@ -131,15 +162,22 @@ class DokployVersionTest(unittest.TestCase):
         for version in ("v0.31.9", "v0.31.4", "v0.31.10", None):
             with self.subTest(version=version), \
                     patch.object(preview, "dokploy_call", return_value=version), \
-                    patch.object(preview, "production_defaults", return_value={}) as defaults, \
+                    patch.object(preview, "production_defaults", return_value={"AUTH_SECRET_KEY": "synthetic-secret"}) as defaults, \
                     patch.object(preview, "discover_keys", return_value=[]), \
                     patch.object(preview, "preview_inputs", return_value={}), \
                     patch.object(preview, "validate_public_values"), \
-                    patch.object(preview, "cloud_preflight") as preflight, patch("builtins.print"):
+                    patch.object(preview, "cloud_preflight") as preflight, \
+                    patch.object(preview, "run_tofu") as tofu, patch("builtins.print") as output:
                 if version == "v0.31.9":
                     preview.lifecycle(args, config, "proxy", "key")
                     defaults.assert_called_once()
                     preflight.assert_called_once_with(config)
+                    self.assertEqual([call.args[0] for call in output.call_args_list[:-1]], [
+                        "Checking Dokploy version.", "Checking production default boundaries.",
+                        "Checking Infisical scope and name-only discovery.", "Checking public preview inputs.",
+                        "Checking permanent cloud inputs and public access."])
+                    self.assertNotIn("synthetic-secret", str(output.call_args_list))
+                    tofu.assert_not_called()
                 else:
                     with self.assertRaisesRegex(preview.PreviewError, "reviewed .* pin"):
                         preview.lifecycle(args, config, "proxy", "key")

@@ -533,11 +533,22 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
         inputs = {"runtime_defaults": {}, "frontend_defaults": {}, "preview_keys": []}
         target = "unused.invalid"
     else:
+        diagnostic = args.command == "check"
+        if diagnostic:
+            print("Checking Dokploy version.", flush=True)
         if dokploy_call(endpoint, proxy_key, "settings.getDokployVersion") != DOKPLOY_VERSION:
             raise PreviewError(f"Installed Dokploy version differs from the reviewed {DOKPLOY_VERSION} pin.")
+        if diagnostic:
+            print("Checking production default boundaries.", flush=True)
         defaults = production_defaults(config, endpoint, proxy_key)
+        if diagnostic:
+            print("Checking Infisical scope and name-only discovery.", flush=True)
         inputs = preview_inputs(config, defaults, discover_keys(config, endpoint, proxy_key))
+        if diagnostic:
+            print("Checking public preview inputs.", flush=True)
         validate_public_values(inputs)
+        if diagnostic:
+            print("Checking permanent cloud inputs and public access.", flush=True)
         target = cloud_preflight(config)
     if args.command == "check":
         print("Preview inputs, scoped key discovery, permanent inputs and public access checks passed. No resources changed.")

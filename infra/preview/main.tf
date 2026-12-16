@@ -294,10 +294,10 @@ resource "vercel_project_domain" "preview" {
   wait_for_ready = true
   depends_on     = [cloudflare_dns_record.frontend]
 }
-# Domain verification can finish before its TLS certificate is ready.
+# Bind the deployment before waiting for its custom hostname to serve TLS.
 resource "terraform_data" "frontend_tls_ready" {
   input            = { url = "https://${local.frontend_host}" }
-  triggers_replace = [vercel_project_domain.preview.id]
+  triggers_replace = [vercel_alias.preview.id]
   provisioner "local-exec" {
     interpreter = ["/bin/sh", "${path.module}/../../scripts/python.sh", "${path.module}/../../scripts/preview.py"]
     command     = "internal-frontend-tls-ready"
@@ -319,7 +319,6 @@ resource "vercel_alias" "preview" {
   team_id       = var.settings.vercel_team_id
   alias         = vercel_project_domain.preview.domain
   deployment_id = vercel_deployment.preview.id
-  depends_on    = [terraform_data.frontend_tls_ready]
 }
 
 output "preview" {

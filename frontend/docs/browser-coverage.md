@@ -9,7 +9,7 @@ This checklist maps every old assertion at base `f7a6d74a58d38d8842e3670ba2a33f4
 | F | `tests/split-reminders.pw.ts` | keyboard send retains fields on errors, retries dates, guards duplicate sends and refreshes lists |
 | D | `tests/split-reminders.pw.ts` | direct links, browser Back, friend isolation and reload clearing retain the right draft |
 | R | `tests/split-reminders.pw.ts` | an older send preserves a newer / same / unchanged draft entry correctly |
-| A | `tests/split-reminders.pw.ts` | anonymous friends cannot open reminders or transfer methods |
+| A | `tests/split-reminders.pw.ts` | anonymous friends can ask in chat but cannot open the inbox or transfer methods |
 | P | `tests/split-reminders.pw.ts` | drafts stay isolated by profile and friend and clear after success |
 | H | `tests/split-reminder-header.pw.ts` | friend card keeps aligned balances and usable actions at narrow widths and 200% text |
 | L | `tests/split-reminder-header.pw.ts` | long unbroken name fits with balances (three balance cases) |
@@ -114,12 +114,14 @@ This checklist maps every old assertion at base `f7a6d74a58d38d8842e3670ba2a33f4
 | Push POST body preserves endpoint and p256dh/auth keys; existing subscription avoids browser subscribe | O |
 | Description validation, trimmed text and absent date | split-reminders.pw.ts: invalid descriptions do not send; valid trimmed descriptions can retry (added) |
 | Old startup assertion and CDP exception guards | Playwright launch/test failure, without skip paths; HTML, trace and screenshot evidence |
+| Anonymous meal messages: validation, dates, exact preview/payload, copy fallback, errors/retries, cancellation, keyboard focus, draft retention and stale feedback | `tests/split-reminders.pw.ts`: anonymous request, sharing, validation, calendar date and old clipboard tests |
+| Registration leaves chat drafts unchanged; explicit linking opens a blank in-app form with duplicate checks; no anonymous reminder calls | `tests/split-reminders.pw.ts`: registration leaves the chat draft alone; explicit linking starts a blank in-app flow with duplicate checks |
 
 ## Runtime separation
 
 - `.pw.ts` files belong to Playwright only. Bun does not discover that suffix; existing unit/component tests stay unchanged
 - Each test gets a new browser context. Shared Vite servers contain no per-test browser state
-- Only the HTTP boundary and browser push/time boundaries use mocks. The app router, hooks, API client and rendered controls remain real
+- Only HTTP and browser push, time, sharing and clipboard boundaries use mocks. The app router, hooks, API client and rendered controls remain real
 - Vite ignores local env files and exported Vite values. Fixed test values disable integrations and use `cashus-api.invalid`
 - Known font/telemetry resources are blocked. Every other unmocked network request fails the test
 - Classic scrollbars preserve the old 15px scrollbar assumption in the 429px card check

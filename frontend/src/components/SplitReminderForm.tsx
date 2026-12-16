@@ -12,7 +12,9 @@ export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
 } & ({ chat: true; onSend?: never } | { chat?: false; onSend: (data: SendSplitReminder) => Promise<void> })>) {
   const [description, setDescription] = useState(() => drafts.get(draftKey ?? "")?.description ?? "");
   const [mealDate, setMealDate] = useState(() => drafts.get(draftKey ?? "")?.mealDate ?? "");
+  const previewVersion = useRef(0);
   const saveDraft = (description: string, mealDate: string) => {
+    previewVersion.current += 1;
     if (draftKey) drafts.set(draftKey, { description, mealDate });
   };
   const [pending, setPending] = useState(false);
@@ -22,7 +24,9 @@ export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
   const [feedback, setFeedback] = useState("");
   const previewElement = useRef<HTMLDivElement>(null);
   // Alternate identical feedback so screen readers announce retries.
-  const report = (message: string) => setFeedback(previous => previous === message ? `${message}\u00a0` : message);
+  const report = (message: string, version: number) => {
+    if (version === previewVersion.current) setFeedback(previous => previous === message ? `${message}\u00a0` : message);
+  };
   const canShare = !!globalThis.navigator?.share;
   const submission = useRef<{ payload: string; data: SendSplitReminder } | null>(null);
   const busy = useRef(false);
@@ -47,7 +51,8 @@ export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
       };
     }
     if (chat) {
-      const date = mealDate ? new Date(`${mealDate}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+      previewVersion.current += 1;
+      const date = mealDate ? new Date(`${mealDate}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "";
       setPreview(`Thanks for covering ${normalized}${date ? ` on ${date}` : ""}! Can you record the meal and send me the breakdown? A reply here is fine.`);
       setError("");
       setFeedback("");
@@ -90,21 +95,23 @@ export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
       {!canShare && <p>Device sharing is unavailable. Copy the text and choose your chat.</p>}
       <div className="flex flex-wrap gap-2">
         {canShare && <Button type="button" onClick={async () => {
+          const version = previewVersion.current;
           try {
             await navigator.share({ text: preview });
-            report("Check your chat. Cashus cannot confirm delivery.");
+            report("Check your chat. Cashus cannot confirm delivery.", version);
           } catch (cause) {
             report(cause instanceof DOMException && cause.name === "AbortError"
               ? "Sharing cancelled or unavailable. Your draft is ready to copy."
-              : "Could not share message. Try again or use Copy text.");
+              : "Could not share message. Try again or use Copy text.", version);
           }
         }}>Share message…</Button>}
         <Button type="button" variant="outline" onClick={async () => {
+          const version = previewVersion.current;
           try {
             await navigator.clipboard.writeText(preview);
-            report("Text copied. Paste it into your chosen chat.");
+            report("Text copied. Paste it into your chosen chat.", version);
           } catch {
-            report("Could not copy text. Try Copy text again.");
+            report("Could not copy text. Try Copy text again.", version);
           }
         }}>Copy text</Button>
       </div>

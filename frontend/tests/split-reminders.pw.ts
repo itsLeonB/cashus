@@ -195,6 +195,27 @@ test("anonymous request previews normalized text and copies only that text witho
   expect(api.calls.filter(call => call.path.includes("split-reminders") || call.method !== "GET")).toEqual([]);
 });
 
+test("an old clipboard result does not report success for a new preview", async ({ page, servers }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (text: string) => {
+        await new Promise<void>(resolve => window.addEventListener("finish-copy", () => resolve(), { once: true }));
+        sessionStorage.setItem("copied-meal", text);
+      },
+    } });
+  });
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await description(page).fill("first lunch");
+  await enter(page);
+  await page.getByRole("button", { name: "Copy text", exact: true }).click();
+  await description(page).fill("second lunch");
+  await enter(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-copy")));
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("copied-meal"))).toBe("Thanks for covering first lunch! Can you record the meal and send me the breakdown? A reply here is fine.");
+  await expect(page.getByRole("region", { name: "Message preview" })).toContainText("second lunch");
+  await expect(page.getByRole("status")).toBeEmpty();
+});
+
 test("anonymous sharing keeps the dated preview on cancellation and failures and allows explicit retries", async ({ page, servers, api }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "share", { configurable: true, value: async (data: ShareData) => {
@@ -246,6 +267,16 @@ test("anonymous sharing keeps the dated preview on cancellation and failures and
   await expect(page.getByRole("status")).toHaveText("Text copied. Paste it into your chosen chat.");
   expect(await page.evaluate(() => sessionStorage.getItem("copied-meal"))).toBe(text);
   expect(api.calls.filter(call => call.path.includes("split-reminders") || call.method !== "GET")).toEqual([]);
+});
+
+test("anonymous preview keeps a calendar date skipped by the local timezone", async ({ page, context, servers }) => {
+  const clock = await context.newCDPSession(page);
+  await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Pacific/Apia" });
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await description(page).fill("lunch");
+  await date(page).fill("2011-12-30");
+  await enter(page);
+  await expect(page.getByRole("region", { name: "Message preview" })).toHaveText("Thanks for covering lunch on 30 Dec! Can you record the meal and send me the breakdown? A reply here is fine.");
 });
 
 test("anonymous validation blocks invalid meals and Back retains a draft without sharing it", async ({ page, context, servers, api }) => {

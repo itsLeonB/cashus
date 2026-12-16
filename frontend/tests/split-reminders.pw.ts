@@ -147,9 +147,10 @@ for (const replacement of ["newer", "same", "unchanged"] as const) {
   });
 }
 
-test("anonymous friends cannot open reminders or transfer methods", async ({ page, servers, api }) => {
+test("anonymous friends can ask in chat but cannot open the inbox or transfer methods", async ({ page, servers, api }) => {
   await page.goto(servers.absent + "friends/anonymous/reminders");
-  await expect(page.getByText("Reminders unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ask to split a meal", exact: true })).toBeVisible();
+  await expect(page.locator("[data-reminder-inbox]")).toHaveCount(0);
   expect(api.calls.some(call => call.path.includes("/friendships/anonymous/split-reminders"))).toBe(false);
   await expect(page.getByRole("form", { name: "Send split reminder" })).toHaveCount(0);
   await navigate(page, "/friends/anonymous");
@@ -158,11 +159,203 @@ test("anonymous friends cannot open reminders or transfer methods", async ({ pag
   const link = page.getByRole("button", { name: "Link to Real Profile", exact: true });
   const share = page.getByRole("button", { name: "Share", exact: true });
   await expect(link).toBeVisible(); await expect(share).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ask to split a meal", exact: true })).toBeVisible();
   expect(await link.evaluate(element => {
     const share = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Share");
     const record = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Record Transaction");
     return element.parentElement === share?.parentElement && element.parentElement?.parentElement === record?.parentElement;
   })).toBe(true);
+});
+
+test("anonymous request previews normalized text and copies only that text without a date", async ({ page, servers, api }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { configurable: true, value: undefined });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (text: string) => { sessionStorage.setItem("copied-meal", text); },
+    } });
+  });
+  await page.goto(servers.absent + "friends/anonymous");
+  await page.getByRole("link", { name: "Ask to split a meal", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Ask to split a meal", exact: true })).toBeFocused();
+  await expect(page.getByText("Cashus cannot deliver an in-app reminder until you explicitly link the profiles.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("spinbutton")).toHaveCount(0);
+  await description(page).fill("  lunch   at Sora  ");
+  await enter(page);
+  const text = "Thanks for covering lunch at Sora! Can you record the meal and send me the breakdown? A reply here is fine.";
+  await expect(page.getByRole("region", { name: "Message preview" })).toHaveText(text);
+  await expect(page.getByText("Already asked? Check your chat first.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Share message…", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("copied-meal"))).toBeNull();
+  const copy = page.getByRole("button", { name: "Copy text", exact: true });
+  await copy.focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toHaveText("Text copied. Paste it into your chosen chat.");
+  await expect(copy).toBeFocused();
+  expect(await page.evaluate(() => sessionStorage.getItem("copied-meal"))).toBe(text);
+  await expect(description(page)).toHaveValue("  lunch   at Sora  ");
+  expect(api.calls.filter(call => call.path.includes("split-reminders") || call.method !== "GET")).toEqual([]);
+});
+
+test("an old clipboard result does not report success for a new preview", async ({ page, servers }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (text: string) => {
+        await new Promise<void>(resolve => window.addEventListener("finish-copy", () => resolve(), { once: true }));
+        sessionStorage.setItem("copied-meal", text);
+      },
+    } });
+  });
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await description(page).fill("first lunch");
+  await enter(page);
+  await page.getByRole("button", { name: "Copy text", exact: true }).click();
+  await description(page).fill("second lunch");
+  await enter(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-copy")));
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("copied-meal"))).toBe("Thanks for covering first lunch! Can you record the meal and send me the breakdown? A reply here is fine.");
+  await expect(page.getByRole("region", { name: "Message preview" })).toContainText("second lunch");
+  await expect(page.getByRole("status")).toBeEmpty();
+});
+
+test("anonymous sharing keeps the dated preview on cancellation and failures and allows explicit retries", async ({ page, servers, api }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { configurable: true, value: async (data: ShareData) => {
+      sessionStorage.setItem("shared-meal", JSON.stringify(data));
+      const failure = sessionStorage.getItem("share-failure");
+      if (failure) throw new DOMException("Fixture share failure", failure);
+    } });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (text: string) => {
+        if (sessionStorage.getItem("copy-failure")) throw new DOMException("Denied", "NotAllowedError");
+        sessionStorage.setItem("copied-meal", text);
+      },
+    } });
+    sessionStorage.setItem("share-failure", "AbortError");
+    sessionStorage.setItem("copy-failure", "yes");
+  });
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await description(page).fill("lunch at Sora");
+  await date(page).fill("2026-12-12");
+  await enter(page);
+  const text = "Thanks for covering lunch at Sora on 12 Dec! Can you record the meal and send me the breakdown? A reply here is fine.";
+  const preview = page.getByRole("region", { name: "Message preview" });
+  await expect(preview).toHaveText(text);
+  await expect(preview).toBeFocused();
+  expect(await page.evaluate(() => sessionStorage.getItem("shared-meal"))).toBeNull();
+  await page.keyboard.press("Tab");
+  const share = page.getByRole("button", { name: "Share message…", exact: true });
+  await expect(share).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toHaveText("Sharing cancelled or unavailable. Your draft is ready to copy.");
+  await expect(description(page)).toHaveValue("lunch at Sora");
+  await expect(date(page)).toHaveValue("2026-12-12");
+  await expect(preview).toHaveText(text);
+  expect(await page.evaluate(() => sessionStorage.getItem("shared-meal"))).toBe(JSON.stringify({ text }));
+  expect(await page.evaluate(() => sessionStorage.getItem("copied-meal"))).toBeNull();
+  await page.evaluate(() => sessionStorage.setItem("share-failure", "NotAllowedError"));
+  await share.click();
+  await expect(page.getByRole("status")).toHaveText("Could not share message. Try again or use Copy text.");
+  await page.evaluate(() => sessionStorage.removeItem("share-failure"));
+  await share.click();
+  await expect(page.getByRole("status")).toHaveText("Check your chat. Cashus cannot confirm delivery.");
+  await expect(preview).toHaveText(text);
+  const copy = page.getByRole("button", { name: "Copy text", exact: true });
+  await copy.click();
+  await expect(page.getByRole("status")).toHaveText("Could not copy text. Try Copy text again.");
+  await expect(copy).toBeFocused(); await expect(copy).toBeEnabled();
+  await page.evaluate(() => sessionStorage.removeItem("copy-failure"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toHaveText("Text copied. Paste it into your chosen chat.");
+  expect(await page.evaluate(() => sessionStorage.getItem("copied-meal"))).toBe(text);
+  expect(api.calls.filter(call => call.path.includes("split-reminders") || call.method !== "GET")).toEqual([]);
+});
+
+test("anonymous preview keeps a calendar date skipped by the local timezone", async ({ page, context, servers }) => {
+  const clock = await context.newCDPSession(page);
+  await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Pacific/Apia" });
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await description(page).fill("lunch");
+  await date(page).fill("2011-12-30");
+  await enter(page);
+  await expect(page.getByRole("region", { name: "Message preview" })).toHaveText("Thanks for covering lunch on 30 Dec! Can you record the meal and send me the breakdown? A reply here is fine.");
+});
+
+test("anonymous validation blocks invalid meals and Back retains a draft without sharing it", async ({ page, context, servers, api }) => {
+  const clock = await context.newCDPSession(page);
+  await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await enter(page);
+  await expect(description(page)).toBeFocused();
+  await expect(page.getByRole("region", { name: "Message preview" })).toHaveCount(0);
+  for (const value of ["\u2003  ", "x".repeat(201), "🍜".repeat(201)]) {
+    await description(page).fill(value);
+    await enter(page);
+    await expect(page.getByRole("alert")).toHaveText("Enter a description of 1–200 characters.");
+    await expect(page.getByRole("button", { name: "Copy text", exact: true })).toHaveCount(0);
+  }
+  await description(page).fill("🍜".repeat(200));
+  await enter(page);
+  await expect(page.getByRole("region", { name: "Message preview" })).toBeVisible();
+  await description(page).fill("\u2003lunch\u2003 at Sora\u2003");
+  await expect(page.getByRole("region", { name: "Message preview" })).toHaveCount(0);
+  await date(page).fill("0001-01-01");
+  await enter(page);
+  await expect(page.getByRole("alert")).toHaveText("Choose a date within UTC years 0001–9999.");
+  await date(page).fill("2026-12-12");
+  await enter(page);
+  await expect(page.getByRole("region", { name: "Message preview" })).toHaveText("Thanks for covering lunch at Sora on 12 Dec! Can you record the meal and send me the breakdown? A reply here is fine.");
+  await page.getByRole("link", { name: "Back to friend", exact: true }).click();
+  const action = page.getByRole("link", { name: "Ask to split a meal", exact: true });
+  await expect(action).toBeFocused();
+  await action.press("Enter");
+  await expect(description(page)).toHaveValue("\u2003lunch\u2003 at Sora\u2003");
+  await expect(date(page)).toHaveValue("2026-12-12");
+  await navigate(page, "/friends/friendship/reminders");
+  await expect(description(page)).toHaveValue("");
+  await navigate(page, "/friends/anonymous/reminders");
+  await expect(description(page)).toHaveValue("\u2003lunch\u2003 at Sora\u2003");
+  expect(api.calls.filter(call => call.method !== "GET" || call.path.includes("/anonymous/split-reminders"))).toEqual([]);
+});
+
+test("registration leaves the chat draft alone; explicit linking starts a blank in-app flow with duplicate checks", async ({ page, servers, api }) => {
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await description(page).fill("Unsent chat lunch");
+  await date(page).fill("2026-12-12");
+  await enter(page);
+  api.registered = true;
+  await page.getByRole("link", { name: "Back to friend", exact: true }).click();
+  await expect(page.getByText("Anonymous", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-reminder-inbox]")).toHaveCount(0);
+  await page.getByRole("link", { name: "Ask to split a meal", exact: true }).click();
+  await expect(description(page)).toHaveValue("Unsent chat lunch");
+  await expect(date(page)).toHaveValue("2026-12-12");
+  await page.getByRole("link", { name: "Back to friend", exact: true }).click();
+  await page.getByRole("button", { name: "Link to Real Profile", exact: true }).click();
+  await page.getByPlaceholder("Search by name or email...").fill("Test");
+  await expect(page.getByRole("dialog").getByText("Test Friend", { exact: true })).toBeVisible();
+  expect(api.calls.filter(call => call.path.includes("split-reminders") || call.method !== "GET")).toEqual([]);
+  await page.getByRole("dialog").getByRole("button", { name: "Link", exact: true }).click();
+  await expect(page).toHaveURL(/\/friends$/);
+  expect(api.linked).toBe(true);
+  expect(api.calls.filter(call => call.method !== "GET").map(call => call.path)).toEqual(["/api/v1/profile/associate"]);
+  for (const path of ["/api/v1/friendships/anonymous", "/api/v1/friendships/anonymous/split-reminders"]) {
+    expect(await page.evaluate(async path => (await fetch(`http://cashus-api.invalid${path}`)).status, path)).toBe(404);
+  }
+  await navigate(page, "/friends/friendship");
+  await expect(page.getByText("Anonymous", { exact: true })).toBeHidden();
+  await expect(page.getByRole("link", { name: "Ask to split a meal", exact: true })).toHaveCount(0);
+  await open(page);
+  await expect(description(page)).toHaveValue("");
+  await expect(date(page)).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Message preview" })).toHaveCount(0);
+  expect(posts(api)).toEqual([]);
+  api.fail = 409;
+  await description(page).fill("Explicit in-app lunch");
+  await enter(page);
+  await expect(page.getByRole("alert")).toHaveText("This meal already has an open reminder.");
+  expect(posts(api)).toHaveLength(1);
+  expect(reminderBody.parse(posts(api)[0].body)).toEqual({ description: "Explicit in-app lunch", mealDate: null });
+  expect(posts(api)[0].path).toBe("/api/v1/friendships/friendship/split-reminders");
+  expect(api.calls.filter(call => call.method !== "GET").map(call => call.path)).toEqual(["/api/v1/profile/associate", "/api/v1/friendships/friendship/split-reminders"]);
 });
 
 test("drafts stay isolated by profile and friend and clear after success", async ({ page, servers }) => {

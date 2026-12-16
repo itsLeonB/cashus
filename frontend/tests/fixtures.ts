@@ -18,6 +18,8 @@ export type MockApi = {
   name: string;
   balances: Record<string, { netBalance: string }>;
   longNames: boolean;
+  registered: boolean;
+  linked: boolean;
 };
 
 type Servers = Record<"absent" | "empty" | "configured", string>;
@@ -59,6 +61,7 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
     const api: MockApi = {
       calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
       name: "Test Friend", balances: { IDR: { netBalance: "1000000" } }, longNames: false,
+      registered: false, linked: false,
     };
     const unexpected: string[] = [];
     let sent: (ReminderBody & { id: string; senderProfileId: string; status: string })[] = [];
@@ -81,7 +84,8 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       const pathname = url.pathname;
       api.calls.push({ path: pathname, method, body, headers: request.headers() });
       const json = async (data: unknown, status = 200) => route.fulfill({ status, json: { data } });
-      if (pathname === "/api/v1/friendships/friend/split-reminders" && ["GET", "POST"].includes(method)) {
+      if ((pathname === "/api/v1/friendships/friend/split-reminders" ||
+        (api.linked && /^\/api\/v1\/friendships\/anonymous(?:\/split-reminders)?$/.test(pathname))) && ["GET", "POST"].includes(method)) {
         await route.fulfill({ status: 404, json: { detail: "Friendship not found" } }); return;
       }
       if (/^\/api\/v1\/friendships\/(friendship|second)\/split-reminders$/.test(pathname)) {
@@ -102,15 +106,24 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       if (pathname === "/api/v1/push/subscribe" && method === "POST") {
         await route.fulfill({ status: 204 }); return;
       }
+      if (pathname === "/api/v1/profile/associate" && method === "POST") {
+        expect(body).toEqual({ realProfileId: "friend", anonProfileId: "anonymous-friend" });
+        expect(api.registered).toBe(true);
+        api.linked = true;
+        await route.fulfill({ status: 204 }); return;
+      }
       if (method === "GET") {
+        if (pathname === "/api/v1/profiles") {
+          await json(api.registered ? [{ id: "friend", name: api.name, avatar: "" }] : []); return;
+        }
         if (pathname === "/api/v1/profile") {
           await json({ id: "me", name: api.longNames ? "Alexandria Extremely Long Name" : "Me", email: "me@example.test", isOnboarded: true, homeCurrency: "IDR", currentSubscription: { limits: { uploads: { canUpload: true, daily: { limit: 0 }, monthly: { limit: 0 } } } } }); return;
         }
         if (/^\/api\/v1\/friendships\/(friendship|second|anonymous)$/.test(pathname)) {
-          await json({ friend: { profileId: "friend", name: api.name, type: pathname.endsWith("anonymous") ? "ANON" : "REAL", slug: "test-friend", createdAt: "2026-01-01T00:00:00Z" }, balancesPerCurrency: api.balances }); return;
+          await json({ friend: { profileId: pathname.endsWith("anonymous") ? "anonymous-friend" : "friend", name: api.name, type: pathname.endsWith("anonymous") ? "ANON" : "REAL", slug: "test-friend", createdAt: "2026-01-01T00:00:00Z" }, balancesPerCurrency: api.balances }); return;
         }
         if (pathname === "/api/v1/debts/summary") { await json(api.balances); return; }
-        if (["/api/v1/notifications", "/api/v1/debts/recent", "/api/v1/group-expenses/recent", "/api/v1/friendships", "/api/v1/debts", "/api/v1/expenses", "/api/v1/transactions", "/api/v1/currencies", "/api/v1/transfer-methods", "/api/v1/profile/transfer-methods"].includes(pathname)) { await json([]); return; }
+        if (["/api/v1/friend-requests/sent", "/api/v1/friend-requests/received", "/api/v1/notifications", "/api/v1/debts/recent", "/api/v1/group-expenses/recent", "/api/v1/friendships", "/api/v1/debts", "/api/v1/expenses", "/api/v1/transactions", "/api/v1/currencies", "/api/v1/transfer-methods", "/api/v1/profile/transfer-methods"].includes(pathname)) { await json([]); return; }
       }
       unexpected.push(`${method} ${pathname}`);
       await route.abort();

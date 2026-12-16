@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -121,6 +122,29 @@ if command == "apply":
             self.assertTrue(all(call["has_encryption"] for call in calls))
             self.assertFalse(any(call["has_cli_args"] or call["has_discovery_token"] or call["has_access_secret"] for call in calls))
             self.assertTrue((root / ".preview/pr-123").is_dir())
+
+
+class DokployVersionTest(unittest.TestCase):
+    def test_check_accepts_reviewed_version_and_rejects_other_versions_before_discovery(self):
+        config = {"settings": {"base_domain": "preview.example.test"}}
+        args = SimpleNamespace(command="check", redeploy=False)
+        for version in ("v0.31.9", "v0.31.4", "v0.31.10", None):
+            with self.subTest(version=version), \
+                    patch.object(preview, "dokploy_call", return_value=version), \
+                    patch.object(preview, "production_defaults", return_value={}) as defaults, \
+                    patch.object(preview, "discover_keys", return_value=[]), \
+                    patch.object(preview, "preview_inputs", return_value={}), \
+                    patch.object(preview, "validate_public_values"), \
+                    patch.object(preview, "cloud_preflight") as preflight, patch("builtins.print"):
+                if version == "v0.31.9":
+                    preview.lifecycle(args, config, "proxy", "key")
+                    defaults.assert_called_once()
+                    preflight.assert_called_once_with(config)
+                else:
+                    with self.assertRaisesRegex(preview.PreviewError, "reviewed .* pin"):
+                        preview.lifecycle(args, config, "proxy", "key")
+                    defaults.assert_not_called()
+                    preflight.assert_not_called()
 
 
 class InputBoundaryTest(unittest.TestCase):
@@ -418,7 +442,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
         self.assertFalse(any(path == "/api/application.deploy" for path, _ in requests))
 
     def nats_replies(self):
-        data = load_contract("dokploy-v0.31.4")["data"]
+        data = load_contract("dokploy-v0.31.9")["data"]
         app = data["application"]
         replies = {
             "/api/application.deploy": (200, data["deploy_result"]),
@@ -432,7 +456,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
 
     def test_nats_start_checks_the_submitted_deployment_not_a_previous_healthy_task(self):
         app, replies = self.nats_replies()
-        deployment = load_contract("dokploy-v0.31.4")["data"]["deployment"]
+        deployment = load_contract("dokploy-v0.31.9")["data"]["deployment"]
         previous = dict(deployment, deploymentId="fixture-previous-deployment", title="fixture-previous-operation")
         polls = []
 
@@ -460,7 +484,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
 
     def test_new_nats_deployment_error_is_fatal_even_with_an_old_healthy_task(self):
         app, replies = self.nats_replies()
-        deployment = load_contract("dokploy-v0.31.4")["data"]["deployment"]
+        deployment = load_contract("dokploy-v0.31.9")["data"]["deployment"]
 
         def deployments():
             title = next(headers["Test-Deployment-Title"] for path, headers in requests if path == "/api/application.deploy")
@@ -484,7 +508,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
                     app, replies = self.nats_replies()
                     path = "/api/docker.getConfig?containerId=fixture-" + missing
                     replies[path] = response
-                    replacement = load_contract("dokploy-v0.31.4")["data"]
+                    replacement = load_contract("dokploy-v0.31.9")["data"]
                     task, container = replacement["task"], replacement["container"]
                     task["ID"] = "fixture-replacement-task"
                     container["Id"] = "fixture-replacement-container"
@@ -520,7 +544,7 @@ class HTTPSBoundaryTest(unittest.TestCase):
                     self.assertFalse(preview.nats_runtime_healthy(app, endpoint, key))
 
     def test_nats_inspection_errors_and_identity_mismatches_stay_fatal(self):
-        data = load_contract("dokploy-v0.31.4")["data"]
+        data = load_contract("dokploy-v0.31.9")["data"]
         cases = [("task", 500, {"code": "INTERNAL_SERVER_ERROR"}),
                  ("task", 200, "malformed"), ("task", 200, False), ("task", 200, 0),
                  ("task", 200, data["task"] | {"ID": "fixture-foreign-task"}),

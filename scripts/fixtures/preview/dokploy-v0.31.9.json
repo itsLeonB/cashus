@@ -1,18 +1,21 @@
 {
   "kind": "source-derived",
   "versions": {
-    "dokploy": "v0.31.4",
+    "dokploy": "v0.31.9",
     "dokploy_provider": "1.12.0",
     "docker_schema_reference": "v28.0.0"
   },
   "scope": "Minimal field projections with invented fixture-* identifiers, not recorded responses. The Docker reference version is not a claim about the host engine version. Tests build synthetic retry and failure scenarios from these projections.",
   "sources": {
-    "docker_service": "https://github.com/Dokploy/dokploy/blob/v0.31.4/packages/server/src/services/docker.ts",
-    "docker_router": "https://github.com/Dokploy/dokploy/blob/v0.31.4/apps/dokploy/server/api/routers/docker.ts",
-    "application_router": "https://github.com/Dokploy/dokploy/blob/v0.31.4/apps/dokploy/server/api/routers/application.ts",
-    "application_schema": "https://github.com/Dokploy/dokploy/blob/v0.31.4/packages/server/src/db/schema/application.ts",
-    "deployment_router": "https://github.com/Dokploy/dokploy/blob/v0.31.4/apps/dokploy/server/api/routers/deployment.ts",
-    "deployment_schema": "https://github.com/Dokploy/dokploy/blob/v0.31.4/packages/server/src/db/schema/deployment.ts",
+    "docker_service": "https://github.com/Dokploy/dokploy/blob/v0.31.9/packages/server/src/services/docker.ts",
+    "docker_router": "https://github.com/Dokploy/dokploy/blob/v0.31.9/apps/dokploy/server/api/routers/docker.ts",
+    "application_router": "https://github.com/Dokploy/dokploy/blob/v0.31.9/apps/dokploy/server/api/routers/application.ts",
+    "application_schema": "https://github.com/Dokploy/dokploy/blob/v0.31.9/packages/server/src/db/schema/application.ts",
+    "deployment_router": "https://github.com/Dokploy/dokploy/blob/v0.31.9/apps/dokploy/server/api/routers/deployment.ts",
+    "deployment_schema": "https://github.com/Dokploy/dokploy/blob/v0.31.9/packages/server/src/db/schema/deployment.ts",
+    "swarm_service": "https://github.com/Dokploy/dokploy/blob/v0.31.9/packages/server/src/services/swarm.ts",
+    "application_builder": "https://github.com/Dokploy/dokploy/blob/v0.31.9/packages/server/src/utils/builders/index.ts",
+    "sensitive_action": "https://github.com/Dokploy/dokploy/blob/v0.31.9/packages/server/src/services/sensitive-action.ts",
     "docker_task": "https://github.com/moby/moby/blob/v28.0.0/api/types/swarm/task.go",
     "docker_swarm_service": "https://github.com/moby/moby/blob/v28.0.0/api/types/swarm/service.go",
     "docker_annotations": "https://github.com/moby/moby/blob/v28.0.0/api/types/swarm/common.go",
@@ -20,6 +23,7 @@
     "docker_health": "https://github.com/moby/moby/blob/v28.0.0/api/types/container/health.go"
   },
   "derivation": [
+    "Compared v0.31.4 with v0.31.9: Docker/task inspection and Swarm inventory implementations are unchanged. API-key requests pass the new sensitive-action checks on deletion. The application builder still splits command on spaces, retains restart policy and UpdateConfig, and now waits for existing Swarm service updates; preview readiness checks remain required.",
     "docker_service.getServiceContainersByAppName maps docker service ps .ID to containerId. This value identifies a task, not its container. Only that consumed field remains here.",
     "docker_router.getConfig returns docker_service.getConfig: JSON.parse(stdout) from docker inspect --format='{{json .}}'. Caught failures and stderr return undefined. Empty-body/null/object/list/string retry cases in tests are synthetic transport variants, not captured wire encodings of undefined.",
     "docker_task.Task and docker_swarm_service.Service expose ID; ServiceSpec embeds docker_annotations.Annotations.Name. docker_container.ContainerJSONBase.ID uses json:\"Id\". TaskStatus.State and ContainerStatus.ContainerID lead to container State.Running and docker_health.Health.Status.",

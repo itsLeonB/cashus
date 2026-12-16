@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import unittest
 
+import preview
+
 CONTRACTS = Path(__file__).parent / "fixtures" / "preview"
 
 
@@ -39,8 +41,8 @@ class PreviewContractFixtureTest(unittest.TestCase):
 
     def test_fixtures_are_versioned_public_source_projections_not_captures(self):
         self.assertEqual({p.name for p in CONTRACTS.iterdir()},
-                         {"dokploy-v0.31.4.json", "vercel-v5.9.1.json"})
-        for name, kind in (("dokploy-v0.31.4", "source-derived"),
+                         {"dokploy-v0.31.9.json", "vercel-v5.9.1.json"})
+        for name, kind in (("dokploy-v0.31.9", "source-derived"),
                            ("vercel-v5.9.1", "synthetic-scenario")):
             with self.subTest(fixture=name):
                 fixture = load_contract(name)
@@ -51,7 +53,7 @@ class PreviewContractFixtureTest(unittest.TestCase):
                 self.assertTrue(fixture["derivation"])
                 self.assertTrue(fixture["parent_observations"])
                 for url in fixture["sources"].values():
-                    self.assertRegex(url, r"^https://github\.com/(?:Dokploy/dokploy/blob/v0\.31\.4/"
+                    self.assertRegex(url, r"^https://github\.com/(?:Dokploy/dokploy/blob/v0\.31\.9/"
                                      r"|moby/moby/blob/v28\.0\.0/"
                                      r"|vercel/terraform-provider-vercel/blob/v5\.9\.1/)[A-Za-z0-9_./-]+$")
                 self.assert_sample_safe(fixture["data"])
@@ -61,16 +63,16 @@ class PreviewContractFixtureTest(unittest.TestCase):
 
     def test_fixture_versions_match_the_preview_pins(self):
         pins = (CONTRACTS.parents[2] / "infra/preview/versions.tf").read_text()
-        dokploy = load_contract("dokploy-v0.31.4")["versions"]
+        dokploy = load_contract("dokploy-v0.31.9")["versions"]
         vercel = load_contract("vercel-v5.9.1")["versions"]
-        self.assertEqual(dokploy["dokploy"], "v0.31.4")
+        self.assertEqual(dokploy["dokploy"], preview.DOKPLOY_VERSION)
         for provider, version in (("dokploy", dokploy["dokploy_provider"]),
                                   ("vercel", vercel["vercel_provider"])):
             self.assertRegex(pins, provider + r"\s*=\s*\{[^}]*version\s*=\s*\"= "
                              + re.escape(version) + r'"')
 
     def test_inspect_identity_casing_and_links_match_the_contract(self):
-        data = load_contract("dokploy-v0.31.4")["data"]
+        data = load_contract("dokploy-v0.31.9")["data"]
         self.assertEqual(set(data["task"]), {"ID", "ServiceID", "Status"})
         self.assertEqual(set(data["service"]), {"ID", "Spec"})
         self.assertEqual(set(data["container"]), {"Id", "State"})
@@ -82,7 +84,7 @@ class PreviewContractFixtureTest(unittest.TestCase):
         self.assertEqual(data["deployment"]["applicationId"], data["application"]["applicationId"])
 
     def test_privacy_guard_rejects_raw_config_auth_logs_and_real_identifiers(self):
-        data = load_contract("dokploy-v0.31.4")["data"]
+        data = load_contract("dokploy-v0.31.9")["data"]
         for target, extra in (
             ("application", {"env": "FIXTURE_PASSWORD=not-a-real-password"}),
             ("container", {"Config": {"Env": ["FIXTURE_PASSWORD=not-a-real-password"]}}),

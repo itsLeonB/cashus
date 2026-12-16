@@ -81,10 +81,10 @@ scripts/python.sh scripts/dokploy_diagnostics.py payload \
 
 Use `--result failure` for a failing process. The payload uses `sleep 15` for a
 successful process and `false` for a failed process. These avoid shell quoting:
-Dokploy v0.31.4 splits its string command on spaces. This does not test exit 17.
+Dokploy v0.31.9 splits its string command on spaces. This does not test exit 17.
 Limits use explicit units: 128 MiB as `134217728` bytes and 0.25 CPU as
 `250000000` nanocpus. It selects a normal one-replica service with restart disabled,
-not Swarm job mode; Dokploy v0.31.4 adds UpdateConfig, which Swarm jobs reject.
+not Swarm job mode; Dokploy v0.31.9 adds UpdateConfig, which Swarm jobs reject.
 
 Before sending any mutation, get approval for the target and shared-host use.
 Verify the application ID belongs to a disposable test with no secrets, mounts,

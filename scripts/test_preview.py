@@ -126,6 +126,41 @@ if command == "apply":
 
 
 class PreviewDiagnosticTest(unittest.TestCase):
+    def test_frontend_diagnostic_projects_only_public_status_without_state_or_mutations(self):
+        config = {"settings": {"base_domain": "example.test", "vercel_project_id": "fixture-project",
+                               "vercel_team_id": "fixture-team"}}
+        replies = [
+            {"verified": True, "gitBranch": preview.ROUTING_BRANCH, "private": "synthetic-secret"},
+            {"configuredBy": "CNAME", "misconfigured": False, "acceptedChallenges": ["http-01"]},
+            {"alias": "pr-100.example.test", "projectId": "fixture-project", "deploymentId": "fixture-deployment"},
+            {"certs": [{"cns": ["pr-100.example.test"], "expiresAt": 9999999999999,
+                        "key": "synthetic-private-key"}], "pagination": {"next": None}},
+        ]
+        with patch.object(preview, "secret_env", return_value="synthetic-token"), \
+                patch.object(preview, "json_api", side_effect=replies) as api, \
+                patch.object(preview, "frontend_tls_ready", return_value=False), \
+                patch.object(preview, "run_tofu") as tofu:
+            result = preview.frontend_diagnostic(config, 100)
+        self.assertEqual(result, {"host": "pr-100.example.test", "domain_verified": True,
+            "routing_branch_matches": True, "dns_configured_by": "CNAME", "dns_misconfigured": False,
+            "http01_supported": True, "alias_matches_project": True, "alias_has_deployment": True,
+            "matching_valid_certificate_in_page": True, "more_certificate_pages": False, "tls_ready": False})
+        self.assertEqual(api.call_count, 4)
+        self.assertTrue(all(len(call.args) == 2 for call in api.call_args_list))
+        self.assertNotIn("synthetic-", json.dumps(result))
+        tofu.assert_not_called()
+
+    def test_frontend_diagnostic_does_not_claim_unknown_metadata_is_valid(self):
+        config = {"settings": {"vercel_project_id": "fixture-project", "vercel_team_id": "fixture-team"}}
+        with patch.object(preview, "secret_env", return_value="synthetic-token"), \
+                patch.object(preview, "json_api", side_effect=preview.PreviewError("synthetic-private-error")), \
+                patch.object(preview, "frontend_tls_ready", return_value=False):
+            result = preview.frontend_diagnostic(config, 100)
+        self.assertIsNone(result["domain_verified"])
+        self.assertIsNone(result["alias_has_deployment"])
+        self.assertIsNone(result["matching_valid_certificate_in_page"])
+        self.assertNotIn("synthetic-", json.dumps(result))
+
     def test_diagnostic_dispatch_cannot_select_mutating_jobs(self):
         workflow = (SCRIPT.parent.parent / ".github/workflows/preview.yml").read_text()
         jobs = dict(re.findall(r"(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)", workflow.split("\njobs:\n", 1)[1]))
@@ -133,6 +168,8 @@ class PreviewDiagnosticTest(unittest.TestCase):
         self.assertIn("ref: refs/heads/main", diagnostic)
         self.assertIn("scripts/python.sh scripts/preview.py check --config infra/preview/config.local.json", diagnostic)
         self.assertNotIn("preview_pr.py", diagnostic)
+        self.assertIn('args+=(--pr "$PR_NUMBER")', diagnostic)
+        self.assertIn('PR_NUMBER: ${{ inputs.pr }}', diagnostic)
         self.assertNotIn(": write", diagnostic)
         for event, ref, enabled, pr, selected in (
             ("workflow_dispatch", "refs/heads/main", True, "", {"diagnostics"}),

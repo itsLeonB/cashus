@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: PR number; leave blank to scan open PRs and retained states
+        description: PR number; blank scans states, or checks prerequisites only in diagnostic mode
         type: string
         default: ""
       diagnostics_only:
@@ -59,7 +59,12 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-preview
       - name: Check prerequisites without provisioning or state access
-        run: scripts/python.sh scripts/preview.py check --config infra/preview/config.local.json
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          args=()
+          if [ -n "$PR_NUMBER" ]; then args+=(--pr "$PR_NUMBER"); fi
+          scripts/python.sh scripts/preview.py check --config infra/preview/config.local.json "${args[@]}"
 
   discover:
     name: Preview Environment Provisioning - Discover

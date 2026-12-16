@@ -552,6 +552,8 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
         target = cloud_preflight(config)
     if args.command == "check":
         print("Preview inputs, scoped key discovery, permanent inputs and public access checks passed. No resources changed.")
+        if getattr(args, "pr", None) is not None:
+            print(json.dumps(frontend_diagnostic(config, args.pr)))
         return
     if not args.pr or args.pr < 1:
         raise PreviewError("Supply a positive --pr number.")
@@ -702,6 +704,45 @@ def nats_runtime_healthy(app, endpoint, key):
                 and container.get("State", {}).get("Health", {}).get("Status") == "healthy"):
             return True
     return False
+
+
+def frontend_diagnostic(config, number):
+    if type(number) is not int or number < 1:
+        raise PreviewError("Supply a positive PR number for frontend diagnostics.")
+    settings = config["settings"]
+    base = settings.get("base_domain", "cashus.online")
+    host = f"pr-{number}.{base}"
+    query = urllib.parse.urlencode({"teamId": settings["vercel_team_id"]})
+    headers = {"Authorization": "Bearer " + secret_env("VERCEL_API_TOKEN")}
+
+    def read(route):
+        try:
+            data = json_api("https://api.vercel.com" + route + "?" + query, headers)
+            return data if isinstance(data, dict) else {}
+        except PreviewError:
+            return {}
+
+    domain = read(f"/v9/projects/{urllib.parse.quote(settings['vercel_project_id'], safe='')}/domains/{host}")
+    dns = read(f"/v6/domains/{host}/config")
+    alias = read(f"/v4/aliases/{host}")
+    certificates = read("/v8/certs")
+    certs = certificates.get("certs")
+    valid = None if not isinstance(certs, list) else any(
+        isinstance(cert, dict) and isinstance(cert.get("cns"), list)
+        and (host in cert["cns"] or "*." + base in cert["cns"])
+        and type(cert.get("expiresAt")) in (int, float) and cert["expiresAt"] > time.time() * 1000
+        for cert in certs)
+    configured = dns.get("configuredBy")
+    return {"host": host, "domain_verified": domain.get("verified") is True if domain else None,
+            "routing_branch_matches": domain.get("gitBranch") == ROUTING_BRANCH if domain else None,
+            "dns_configured_by": configured if configured in ("CNAME", "A", "http", "dns-01", None) else "unknown",
+            "dns_misconfigured": dns.get("misconfigured") is True if dns else None,
+            "http01_supported": "http-01" in dns.get("acceptedChallenges", []) if dns else None,
+            "alias_matches_project": alias.get("alias") == host and alias.get("projectId") == settings["vercel_project_id"] if alias else None,
+            "alias_has_deployment": bool(alias.get("deploymentId")) if alias else None,
+            "matching_valid_certificate_in_page": valid,
+            "more_certificate_pages": bool(certificates.get("pagination", {}).get("next")) if certificates else None,
+            "tls_ready": frontend_tls_ready("https://" + host)}
 
 
 def frontend_tls_ready(url):

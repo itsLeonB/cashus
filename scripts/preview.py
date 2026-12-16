@@ -477,6 +477,8 @@ def run_tofu(binary, module, arguments, env, recovery_dir=None):
         if arguments[0] == "apply" and result.returncode < 0:
             raise StateRecoveryError("OpenTofu apply was killed; state write outcome is unknown. Do not retry until state recovery is complete.")
         safe_details = " Safe diagnostics: " + "; ".join(metadata) + "." if metadata else ""
+        if metadata:
+            print("OpenTofu safe diagnostics: " + "; ".join(metadata), file=sys.stderr, flush=True)
         raise PreviewError(f"OpenTofu {arguments[0]} failed (exit {result.returncode}); raw output withheld, remote state retained." + safe_details)
     return result.stdout
 

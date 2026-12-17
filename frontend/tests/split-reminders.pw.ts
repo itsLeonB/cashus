@@ -170,9 +170,10 @@ test("a pending removal prevents repeats, a failure allows retry and a stale rem
   await expect(page.getByRole("alert").filter({ hasText: "This reminder is no longer available." })).toBeVisible();
   await expect(page.getByText("Reminder unavailable", { exact: true })).toBeVisible();
   await expect(dinner).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Open reminders" })).toBeFocused();
 });
 
-test("reopening a cached reminder link waits for fresh access before redirecting", async ({ page, servers, api }) => {
+test("reopening a cached reminder link waits offline and resumes fresh access before redirecting", async ({ page, context, servers, api }) => {
   const id = "11111111-1111-4111-8111-111111111111";
   const detailPath = "/split-reminders/" + id;
   await page.goto(servers.absent + "friends/friendship");
@@ -185,7 +186,15 @@ test("reopening a cached reminder link waits for fresh access before redirecting
   await expect(page).toHaveURL(/\/friends\/friendship$/);
   api.holdDetail = true;
   api.detailUnavailable = true;
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
   await navigate(page, detailPath);
+  await expect(page.getByRole("status")).toHaveText("Loading reminder…");
+  await expect(page).toHaveURL(new RegExp(detailPath + "$"));
+  await expect(description(page)).toHaveCount(0);
+  await expect(page.getByText("Dinner", { exact: true })).toHaveCount(0);
+  expect(api.calls.filter(call => call.path.endsWith(id))).toHaveLength(1);
+  await context.setOffline(false);
   await expect.poll(() => api.calls.filter(call => call.path.endsWith(id)).length).toBe(2);
   await expect(page.getByRole("status")).toHaveText("Loading reminder…");
   await expect(page).toHaveURL(new RegExp(detailPath + "$"));

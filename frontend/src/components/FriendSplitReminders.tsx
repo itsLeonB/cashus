@@ -20,7 +20,8 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
   const title = useRef<HTMLHeadingElement>(null);
   const openRemindersTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (page) title.current?.focus(); }, [page]);
-  useEffect(() => { if (remove.isSuccess) openRemindersTitle.current?.focus(); }, [remove.isSuccess]);
+  const removed = remove.isSuccess || (remove.isError && remove.error.status === 404);
+  useEffect(() => { if (removed) openRemindersTitle.current?.focus(); }, [removed]);
   const base = `/friends/${friendshipId}`;
   if (anonymous) return page ? <div className="flex flex-col gap-6">
     <Link to={base} className="text-muted-foreground hover:text-foreground">Back to friend</Link>

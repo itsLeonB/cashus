@@ -11,6 +11,7 @@ export const reminderBody = z.strictObject({ description: z.string(), mealDate: 
 type Call = { path: string; method: string; body: unknown; headers: Record<string, string> };
 export type MockApi = {
   viewer: "me" | "friend";
+  loginFailure: boolean;
   calls: Call[];
   fail: number;
   hold: boolean;
@@ -27,7 +28,8 @@ export type MockApi = {
 };
 
 type Servers = Record<"absent" | "empty" | "configured", string>;
-export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
+export const test = base.extend<{ api: MockApi; authState: "present" | "anonymous" | "expired" }, { servers: Servers }>({
+  authState: ["present", { option: true }],
   // Playwright requires destructuring for fixture dependency discovery.
   // oxlint-disable-next-line no-empty-pattern
   servers: [async ({}, use) => {
@@ -61,9 +63,10 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       await use(urls);
     } finally { await Promise.all(running.map(server => server.close())); }
   }, { scope: "worker" }],
-  api: [async ({ context, servers }, use) => {
+  api: [async ({ context, servers, authState }, use) => {
+    let signedIn = authState === "present";
     const api: MockApi = {
-      viewer: "me", calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
+      viewer: "me", loginFailure: false, calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
       name: "Test Friend", balances: { IDR: { netBalance: "1000000" } }, longNames: false,
       registered: false, linked: false, holdDetail: false, detailUnavailable: false, releaseDetail: () => {},
     };
@@ -73,7 +76,9 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       { ...meal, id: "a", senderProfileId: "friend", recipientProfileId: "me", description: "Dinner" },
       { ...meal, id: "b", senderProfileId: "me", recipientProfileId: "friend", description: "Lunch" },
     ];
-    await context.addInitScript(() => localStorage.setItem("csrfToken", "fixture-only"));
+    await context.addInitScript(authState => {
+      if (authState !== "anonymous") localStorage.setItem("csrfToken", "fixture-only");
+    }, authState);
     await context.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -92,6 +97,17 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       const pathname = url.pathname;
       api.calls.push({ path: pathname, method, body, headers: request.headers() });
       const json = async (data: unknown, status = 200) => route.fulfill({ status, json: { data } });
+      if (pathname === "/api/v1/auth/login" && method === "POST") {
+        expect(body).toEqual({ email: "me@example.test", password: "password" });
+        if (api.loginFailure) {
+          await route.fulfill({ status: 401, json: { detail: "Invalid email or password" } }); return;
+        }
+        signedIn = true;
+        await json({ message: "Logged in", csrfToken: "fixture-login" }); return;
+      }
+      if ((pathname === "/api/v1/profile" && method === "GET" && !signedIn) || (pathname === "/api/v1/auth/refresh" && method === "PUT")) {
+        await route.fulfill({ status: 401, json: { detail: "Session expired" } }); return;
+      }
       if ((pathname === "/api/v1/friendships/friend/split-reminders" ||
         (api.linked && /^\/api\/v1\/friendships\/anonymous(?:\/split-reminders)?$/.test(pathname))) && ["GET", "POST"].includes(method)) {
         await route.fulfill({ status: 404, json: { detail: "Friendship not found" } }); return;

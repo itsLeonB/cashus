@@ -10,6 +10,8 @@ import {
   ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router-dom";
+import { z } from "zod";
 import { UserProfile, authApi } from "@/lib/api";
 import { session } from "@/lib/api/session";
 import { getApiErrorMessage } from "@/lib/api/errors";
@@ -42,6 +44,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
   const isRefreshFailed = snapshot.status === "expired";
   const [profileError, setProfileError] = useState<unknown>(null);
   const queryClient = useQueryClient();
+  const location = useLocation();
   const profileRequest = useRef(0);
 
   const refreshUser = useCallback(async () => {
@@ -88,9 +91,21 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
 
       queryClient.clear();
 
-      globalThis.location.replace("/dashboard");
+      const from = z.string().safeParse(location.state?.from).data;
+      let destination = "/dashboard";
+      // oxlint-disable-next-line no-control-regex -- Reject controls before URL parsing can strip them.
+      if (from?.startsWith("/") && !from.startsWith("//") && !/[\\\s\u0000-\u001f\u007f]/u.test(from)) {
+        try {
+          decodeURI(from);
+          const target = new URL(from, globalThis.location.origin);
+          if (target.origin === globalThis.location.origin) destination = target.href;
+        } catch {
+          // Invalid URLs use the default destination.
+        }
+      }
+      globalThis.location.replace(destination);
     },
-    [queryClient],
+    [queryClient, location.state],
   );
 
   const register = useCallback(

@@ -5,7 +5,7 @@ import { getApiErrorMessage } from "@/lib/api/errors";
 export default function SplitReminderPage() {
   const { reminderId } = useParams();
   const reminder = useSplitReminder(reminderId);
-  if (reminder.isPending || reminder.isFetching) return <p role="status">Loading reminder…</p>;
+  if (reminder.isPending || reminder.isFetching || reminder.isPaused) return <p role="status">Loading reminder…</p>;
   if (reminder.isError) {
     const { error } = reminder;
     return <div>

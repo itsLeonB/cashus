@@ -17,7 +17,7 @@ type SplitReminderService interface {
 	Send(context.Context, uuid.UUID, uuid.UUID, dto.SendSplitReminderRequest) (dto.SplitReminderResponse, error)
 	List(context.Context, uuid.UUID, uuid.UUID) ([]dto.SplitReminderResponse, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (dto.SplitReminderResponse, error)
-	Delete(context.Context, uuid.UUID, uuid.UUID) error
+	Delete(context.Context, uuid.UUID, uuid.UUID, *uuid.UUID) error
 }
 
 type UserService interface {

@@ -556,7 +556,7 @@ export interface paths {
         /** List open split reminders */
         get: operations["list-split-reminders"];
         put?: never;
-        /** Send a split reminder */
+        /** Save a split reminder */
         post: operations["send-split-reminder"];
         delete?: never;
         options?: never;
@@ -1058,7 +1058,7 @@ export interface paths {
         get: operations["get-split-reminder"];
         put?: never;
         post?: never;
-        /** Mark a split reminder as done for both friends */
+        /** Permanently delete a split reminder */
         delete: operations["delete-split-reminder"];
         options?: never;
         head?: never;
@@ -4509,7 +4509,9 @@ export interface operations {
     };
     "delete-split-reminder": {
         parameters: {
-            query?: never;
+            query?: {
+                friendshipId?: string;
+            };
             header?: never;
             path: {
                 reminderID: string;

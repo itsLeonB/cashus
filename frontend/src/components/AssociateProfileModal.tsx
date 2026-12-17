@@ -7,6 +7,10 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { AvatarCircle } from "@/components/AvatarCircle";
 import { useSearchProfiles, useAssociateProfile } from "@/hooks/useApi";
@@ -128,20 +132,27 @@ export function AssociateProfileModal({
                     <p className="font-medium">{profile.name}</p>
                   </div>
                 </div>
-                <Button
-                  size="sm"
-                  onClick={() => handleAssociate(profile.id)}
-                  disabled={isAssociating}
-                >
-                  {isAssociating && selectedProfileId === profile.id ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <>
-                      <UserCheck className="h-4 w-4 mr-1" />
-                      Link
-                    </>
-                  )}
-                </Button>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button size="sm" disabled={isAssociating}>
+                      {isAssociating && selectedProfileId === profile.id ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <><UserCheck className="h-4 w-4 mr-1" />Link</>
+                      )}
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Link to {profile.name}?</AlertDialogTitle>
+                      <AlertDialogDescription>The linked friend will see all remaining split reminders. Both of you will be able to remove them.</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => handleAssociate(profile.id)}>Link profiles</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             ))}
           </div>

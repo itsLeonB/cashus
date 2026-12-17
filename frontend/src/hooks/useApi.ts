@@ -23,7 +23,7 @@ import { profilesApi } from "@/lib/api/profiles";
 import { queryKeys } from "@/lib/queryKeys";
 import { notificationApi } from "@/lib/api/notifications";
 import { planApi } from "@/lib/api/plan";
-import type { ApiError, SplitReminder } from "@/lib/api/types";
+import type { ApiError, FriendDetailsResponse, SplitReminder } from "@/lib/api/types";
 import { splitRemindersApi, type SendSplitReminder } from "@/lib/api/split-reminders";
 import { toast } from "@/hooks/use-toast";
 import { getApiErrorMessage } from "@/lib/api/errors";
@@ -50,6 +50,13 @@ export function useSendSplitReminder(friendshipId: string) {
   return useMutation({
     mutationFn: (data: SendSplitReminder) =>
       splitRemindersApi.send(friendshipId, data),
+    onError: (error: ApiError) => {
+      toast({
+        title: "Could not send split reminder",
+        description: getApiErrorMessage(error, "Try again."),
+        variant: "destructive",
+      });
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.open(friendshipId) });
     },
@@ -59,7 +66,8 @@ export function useSendSplitReminder(friendshipId: string) {
 export function useDeleteSplitReminder(friendshipId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: splitRemindersApi.remove,
+    mutationFn: (id: string) => splitRemindersApi.remove(id, friendshipId),
+    retry: false,
     onError: (error: ApiError) => {
       toast({
         title: error.status === 404 ? "Reminder unavailable" : "Could not remove reminder",
@@ -67,10 +75,18 @@ export function useDeleteSplitReminder(friendshipId: string) {
         variant: "destructive",
       });
     },
-    onSettled: (_, error: ApiError | null, id) => {
+    onSettled: async (_, error: ApiError | null, id) => {
       if (error && error.status !== 404) return;
+      if (error?.status === 404) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.friendships.all }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.detail(id) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.open(friendshipId) }),
+        ]);
+        return;
+      }
       queryClient.removeQueries({ queryKey: queryKeys.splitReminders.detail(id) });
-      return queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.open(friendshipId) });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.open(friendshipId) });
     },
   });
 }
@@ -107,7 +123,7 @@ export function useFriendships() {
 }
 
 export function useFriendship(friendId: string) {
-  return useQuery({
+  return useQuery<FriendDetailsResponse, ApiError>({
     queryKey: queryKeys.friendships.detail(friendId),
     queryFn: () => friendshipsApi.getById(friendId),
     enabled: !!friendId,

@@ -7,6 +7,10 @@ import { TransactionModal } from "@/components/TransactionModal";
 import { AssociateProfileModal } from "@/components/AssociateProfileModal";
 import { TransferMethodsModal } from "@/components/TransferMethodsModal";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +38,7 @@ function FriendDetailPageContent() {
   } = useFriendship(friendId || "");
   useEffect(() => {
     if (wasReminderPage.current && !reminderPage && friendship) {
-      document.querySelector<HTMLElement>("[data-reminder-inbox], [data-meal-request]")?.focus();
+      document.querySelector<HTMLElement>("[data-reminder-inbox]")?.focus();
     }
     wasReminderPage.current = reminderPage;
   }, [reminderPage, friendship]);
@@ -61,7 +65,7 @@ function FriendDetailPageContent() {
     );
   }
 
-  if (!friendship) {
+  if (!friendship || (isError && error.status === 404)) {
     return (
       <div className="text-center py-16">
         <p className="text-muted-foreground">Friend not found</p>
@@ -139,34 +143,44 @@ function FriendDetailPageContent() {
                     : "hidden"
                 }
               >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="min-h-11"
-                  onClick={async () => {
-                    try {
-                      const result = await shareFriendProfile(
-                        friendship.friend.name,
-                        friendship.friend.slug,
-                        balancesPerCurrency,
-                      );
-                      if (result === "copied") {
-                        toast({ title: "Copied to clipboard" });
-                      }
-                      if (result === "cancelled") {
-                        return;
-                      }
-                    } catch {
-                      toast({
-                        title: "Failed to share",
-                        variant: "destructive",
-                      });
-                    }
-                  }}
-                >
-                  <Share2 className="h-4 w-4 mr-2" />
-                  Share
-                </Button>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button variant="outline" size="sm" className="min-h-11">
+                      <Share2 className="h-4 w-4 mr-2" />Share
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Share this profile link?</AlertDialogTitle>
+                      <AlertDialogDescription>Opening this profile link can automatically link your friend’s account. The linked friend will see all remaining split reminders. Both of you will be able to remove them.</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={async () => {
+                          try {
+                            const result = await shareFriendProfile(
+                              friendship.friend.name,
+                              friendship.friend.slug,
+                              balancesPerCurrency,
+                            );
+                            if (result === "copied") {
+                              toast({ title: "Copied to clipboard" });
+                            }
+                            if (result === "cancelled") {
+                              return;
+                            }
+                          } catch {
+                            toast({
+                              title: "Failed to share",
+                              variant: "destructive",
+                            });
+                          }
+                        }}
+                      >Share profile link</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </Activity>
               <FriendSplitReminders key={friendId} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} />
               <Activity mode={friendship.friend.type === "ANON" ? "hidden" : "visible"}>

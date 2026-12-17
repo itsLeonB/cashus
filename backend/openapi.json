@@ -4998,7 +4998,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Send a split reminder",
+        "summary": "Save a split reminder",
         "tags": [
           "split-reminders"
         ]
@@ -6570,6 +6570,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "friendshipId",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6592,7 +6600,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Mark a split reminder as done for both friends",
+        "summary": "Permanently delete a split reminder",
         "tags": [
           "split-reminders"
         ]

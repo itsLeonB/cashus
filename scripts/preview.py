@@ -62,6 +62,10 @@ class PreviewError(Exception):
     """A fixed diagnostic that excludes credentials and cloud response bodies."""
 
 
+class FrontendCertificatePending(PreviewError):
+    """Only the owned frontend alias failed because its certificate is pending."""
+
+
 class StateRecoveryError(PreviewError):
     """A state-write failure must block further mutations until recovery."""
 
@@ -420,6 +424,7 @@ def tofu_failure_details(output):
     # Pinned 1.12.12 JSON UI: diagnostics carry address/detail; log.state carries emergency state.
     state_failure = bool(re.search(r"Failed\s+to\s+persist\s+state\s+to\s+backend", output))
     metadata = set()
+    certificate_only = True
     vercel = {"vercel_alias.preview": "alias", "vercel_deployment.preview": "deployment"}
     dokploy = {"dokploy_environment.preview", "dokploy_network.preview", "dokploy_application.nats",
                'dokploy_application.workload["api"]', 'dokploy_application.workload["worker"]',
@@ -428,9 +433,21 @@ def tofu_failure_details(output):
         try:
             event = json.loads(line)
         except (ValueError, RecursionError):
+            if line.strip():
+                certificate_only = False
             continue
         if not isinstance(event, dict) or event.get("@module") != "tofu.ui":
+            certificate_only = False
             continue
+        diagnostic = event.get("diagnostic")
+        if event.get("@level") == "error" or (isinstance(diagnostic, dict) and diagnostic.get("severity") == "error"):
+            if not (event.get("type") == "diagnostic" and event.get("@level") == "error"
+                    and isinstance(diagnostic, dict) and isinstance(diagnostic.get("summary"), str)
+                    and diagnostic.get("severity") == "error"
+                    and diagnostic.get("address") == "vercel_alias.preview"
+                    and isinstance(diagnostic.get("detail"), str)
+                    and diagnostic["detail"].startswith("Could not create alias, unexpected error: cert_missing - ")):
+                certificate_only = False
         if (event.get("type") == "log" and event.get("@message") == "Emergency state dump"
                 and "state" in event):
             state_failure = True
@@ -456,14 +473,14 @@ def tofu_failure_details(output):
                 r"[\s\S]* \(code [^,\r\n]*, http ([1-5][0-9]{2})\)", detail)
             if status:
                 metadata.add(f"resource={address} HTTP={status[1]}")
-    return state_failure, sorted(metadata)
+    return state_failure, sorted(metadata), certificate_only and metadata == {"resource=vercel_alias.preview code=cert_missing"}
 
 
 def run_tofu(binary, module, arguments, env, recovery_dir=None):
     result = subprocess.run([binary, "-chdir=" + str(module), *arguments], env=env,
                             text=True, encoding="utf-8", errors="replace", capture_output=True)
     if result.returncode:
-        state_failure, metadata = tofu_failure_details(result.stdout + "\n" + result.stderr)
+        state_failure, metadata, certificate_only = tofu_failure_details(result.stdout + "\n" + result.stderr)
         if recovery_dir is not None and state_failure:
             try:
                 with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="recovery-", suffix=".log",
@@ -479,7 +496,8 @@ def run_tofu(binary, module, arguments, env, recovery_dir=None):
         safe_details = " Safe diagnostics: " + "; ".join(metadata) + "." if metadata else ""
         if metadata:
             print("OpenTofu safe diagnostics: " + "; ".join(metadata), file=sys.stderr, flush=True)
-        raise PreviewError(f"OpenTofu {arguments[0]} failed (exit {result.returncode}); raw output withheld, remote state retained." + safe_details)
+        error = FrontendCertificatePending if arguments[0] == "apply" and certificate_only and not state_failure else PreviewError
+        raise error(f"OpenTofu {arguments[0]} failed (exit {result.returncode}); raw output withheld, remote state retained." + safe_details)
     return result.stdout
 
 
@@ -626,25 +644,34 @@ def lifecycle(args, config, endpoint, proxy_key, guard=None, quiet=False):
             command.append("-var-file=" + str(variables))
             if destroying:
                 command.append("-destroy")
-        run_tofu(binary, module, command, env)
-        planned = json.loads(run_tofu(binary, module, ["show", "-json", str(plan)], env))
-        actions = check_plan(planned, destroying)
-        if arming_guard and any(change != {"resource": "terraform_data.database_guard", "actions": ["create"]} for change in actions):
-            raise PreviewError("Guard recovery may only create the missing closure marker; refusing other changes.")
-        if not quiet:
-            print(json.dumps({"pr": args.pr, "changes": actions}))
-        if args.command == "plan":
-            return
-        if guard:
-            guard(planned.get("prior_state", {}))
-        if destroying:
-            changes = {resource["address"]: resource["change"]["actions"] for resource in planned.get("resource_changes", [])}
-            if (any("delete" in changes.get(address, []) for address in ("neon_branch.preview", "neon_endpoint.preview"))
-                    and changes.get("terraform_data.database_guard") != ["delete"]):
-                raise PreviewError("Database deletion requires a fresh in-apply closure guard. "
-                                   "For a closed GitHub PR, use cleanup-only workflow recovery: "
-                                   "docs/deployment/preview-local-access.md#retry-a-partial-cleanup.")
-        run_tofu(binary, module, ["apply", "-json", "-input=false", "-lock-timeout=60s", str(plan)], env, recovery_dir=workspace)
+        for attempt in range(2):
+            run_tofu(binary, module, command, env)
+            planned = json.loads(run_tofu(binary, module, ["show", "-json", str(plan)], env))
+            actions = check_plan(planned, destroying)
+            if arming_guard and any(change != {"resource": "terraform_data.database_guard", "actions": ["create"]} for change in actions):
+                raise PreviewError("Guard recovery may only create the missing closure marker; refusing other changes.")
+            if not quiet:
+                print(json.dumps({"pr": args.pr, "changes": actions}))
+            if args.command == "plan":
+                return
+            if guard:
+                guard(planned.get("prior_state", {}))
+            if destroying:
+                changes = {resource["address"]: resource["change"]["actions"] for resource in planned.get("resource_changes", [])}
+                if (any("delete" in changes.get(address, []) for address in ("neon_branch.preview", "neon_endpoint.preview"))
+                        and changes.get("terraform_data.database_guard") != ["delete"]):
+                    raise PreviewError("Database deletion requires a fresh in-apply closure guard. "
+                                       "For a closed GitHub PR, use cleanup-only workflow recovery: "
+                                       "docs/deployment/preview-local-access.md#retry-a-partial-cleanup.")
+            try:
+                run_tofu(binary, module, ["apply", "-json", "-input=false", "-lock-timeout=60s", str(plan)], env, recovery_dir=workspace)
+                break
+            except FrontendCertificatePending:
+                if args.command != "apply" or attempt:
+                    raise
+                print("Waiting up to 30 minutes for the frontend certificate before a fresh plan and one retry.",
+                      file=sys.stderr, flush=True)
+                wait_for_frontend_tls(f"https://pr-{args.pr}.{base}")
         if arming_guard:
             return
         if destroying:
@@ -770,15 +797,19 @@ def frontend_tls_ready(url):
         return False
 
 
+def wait_for_frontend_tls(url):
+    deadline = time.monotonic() + 1800
+    while time.monotonic() < deadline:
+        if frontend_tls_ready(url):
+            return
+        time.sleep(5)
+    raise PreviewError("Frontend certificate is not ready after 30 minutes; retain state and inspect Vercel TLS before retry.")
+
+
 def internal_operation(command):
     if command == "internal-frontend-tls-ready":
-        url = secret_env("PREVIEW_FRONTEND_URL")
-        deadline = time.monotonic() + 300
-        while time.monotonic() < deadline:
-            if frontend_tls_ready(url):
-                return
-            time.sleep(5)
-        raise PreviewError("Frontend certificate is not ready; retain state and inspect Vercel TLS before retry.")
+        wait_for_frontend_tls(secret_env("PREVIEW_FRONTEND_URL"))
+        return
     endpoint = secret_env("DOKPLOY_ENDPOINT")
     key = secret_env("DOKPLOY_API_KEY")
     if command == "internal-redeploy":

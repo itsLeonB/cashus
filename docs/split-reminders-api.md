@@ -1,46 +1,50 @@
-# Split reminders API — CASH-28
+# Split reminders API
 
-Shared contract for SR-01 and later slices, revised after user review. SR-01 ships send, open list, and retrieve only. Routes use `/api/v1`; frontend client paths omit that prefix. Use existing response envelopes and error bodies.
-
-## Fields
-
-Reminder: `{id, friendshipId, senderProfileId, recipientProfileId, description, mealDate, status, createdAt, updatedAt, closedAt, expenseId}`. IDs are UUIDs. The database reminder ID defaults to `uuidv7()`. Nullable fields serialize as null. Store one nullable `expenseId` for both draft resume and confirmed completion; the expense status distinguishes them. No `draftExpenseId`, `duplicate_description`, or `idempotency_key` column.
-
-All date/time columns use `timestamptz`. API times are RFC3339 UTC. `mealDate` is null or an RFC3339 timestamp with an explicit timezone. Normalize to UTC microseconds (truncate finer fractions), with UTC years 0001–9999. Reject date-only strings. The form keeps its date picker and sends local midnight as an ISO timestamp; render the local date rather than slicing UTC text. Different timezones may show different days.
-
-Description is immutable: trim and collapse Unicode whitespace, require 1–200 Unicode characters. No amount. For duplicate checks, compare lowercase descriptions in Go, ordered sender/recipient, and equal meal instants (two null timestamps match). Keep only the display description in storage; no duplicate-key column or database meal-uniqueness index. Check for an existing OPEN matching meal and return 409. No persistent replay or exactly-once send guarantee is required; retries may create duplicates. Keep the friendship lock needed for closure safety, but add no sender-wide retry lock or key machinery.
-
-Statuses: `OPEN`, `CANCELLED`, `DECLINED`, `COMPLETED`, `FRIENDSHIP_CLOSED`. Only OPEN is actionable. Draft association leaves status OPEN. Terminal states never reopen.
+[CASH-29](https://youtrack.rleonb.com/issue/CASH-29) implements the registered-friend part of the approved target contract at revision `d439380`. Private anonymous reminders, notifications and Add bill remain separate work. Keep the CASH-46 anonymous chat preview, sharing and copy flow unchanged; it makes no reminder API calls.
 
 ## Routes
 
-- `POST /friendships/{friendshipID}/split-reminders`: body `{description, mealDate?}`, mealDate nullable. No Idempotency-Key header. Return 201 Reminder. Only an authenticated member of an active REAL friendship can send; recipient is the other member. Anonymous target: 409. Same OPEN meal found by application check: 409. Different meals can coexist. Sending creates no debt, balance change, or expense.
-- `GET /friendships/{friendshipID}/split-reminders`: 200 Reminder[], all OPEN sent/received reminders, newest first; id descending breaks timestamp ties. Empty array when none.
-- `GET /split-reminders/{reminderID}`: 200 Reminder.
-- Later: `GET /friendships/{friendshipID}/split-reminders/history?limit=20&before=<UUID>`: 200 `{items: Reminder[], nextCursor: UUID|null}`, terminal records only in list order, exclusive cursor; limit 1–100. Cursor outside accessible history: 404.
-- Later: `POST /split-reminders/{reminderID}/cancel`, empty body, sender only: 200 Reminder, OPEN → CANCELLED.
-- Later: `POST /split-reminders/{reminderID}/decline`, empty body, recipient only: 200 Reminder, OPEN → DECLINED.
-- Later: `POST /split-reminders/{reminderID}/draft`, empty body, recipient only: 200 `{reminder: Reminder, expenseId: UUID}`. Atomically create one recipient-owned draft or resume the draft referenced by expenseId. Prefill description/meal time, recipient payer and both participants, no amount. Remain OPEN. Deleting a draft clears expenseId; later use may create a new draft.
-- Later: `POST /split-reminders/{reminderID}/expense`, body `{expenseId: UUID}`, recipient only: 200 Reminder, OPEN → COMPLETED. Expense must be confirmed, recipient payer, sender participating, and accessible; otherwise 409. At most one reminder per expense. Normal confirmation of the associated draft performs the same completion in the expense transaction and creates no extra debt. Deleting/editing a completed expense never reopens the reminder; clear a deleted expense reference and show unavailable.
+Use `/api/v1` and the existing response envelopes and error bodies. All routes require authentication. `Reminder` below denotes response data.
 
-## Access, errors, and transitions
+| Method and path | Body | Success |
+| --- | --- | --- |
+| `POST /friendships/{friendshipID}/split-reminders` | `{description, mealDate}` | 201 `Reminder` |
+| `GET /friendships/{friendshipID}/split-reminders` | None | 200 `Reminder[]`, newest first by creation time, then descending ID; `[]` if empty |
+| `GET /split-reminders/{reminderID}` | None | 200 `Reminder` |
+| `DELETE /split-reminders/{reminderID}` | None | 204, no body |
 
-All routes require authentication (401). Reads/actions check participant identity and current active friendship. Unknown IDs, outsiders, blocked/removed friendships: 404, without revealing existence. Wrong actor on an otherwise accessible later action: 403. Invalid fields/UUID/timestamp: 422 with useful field errors. Invalid transitions and duplicate OPEN meals: 409. Server/database failure: 500.
+`Reminder` contains only `id`, `friendshipId`, `senderProfileId`, `recipientProfileId`, `description`, `mealDate`, `createdAt` and `updatedAt`. IDs are UUIDs. The recipient is the friend who paid. The server derives both participants from the signed-in user and friendship.
 
-No Idempotency-Key validation or retry-key storage. Each POST is a fresh send subject to the ordinary application duplicate check. Later cancel/decline/link repeats succeed only for the same result/expense; conflicting terminal results return 409. Draft creation serializes per reminder. No PATCH for sent details.
+## Creation and access
 
-## Friendship and notifications
+- Trim and collapse Unicode whitespace. Require 1–200 Unicode characters after normalization. No amount.
+- Require a non-null `mealDate` on new sends: RFC3339 with an explicit timezone, normalized to UTC microseconds, UTC years 0001–9999. Reject date-only strings. The real-friend form defaults to today and sends local midnight as an ISO timestamp. Render in local time. Existing undated reminders return `null`; do not invent dates.
+- Keep the creation-only duplicate check: same ordered sender and recipient, lowercase normalized description and equal meal instant. Return 409 on a match. Different meals on the same day can coexist. No replay key or new uniqueness constraint.
+- Either participant in an active real friendship can read or delete outstanding reminders. Check access for every operation. Keep anonymous sends at 409 until the private-reminder feature ships.
+- Exclude all legacy terminal records from lists, retrieval and deletion. Keep outstanding records and profile-merge behavior intact. Profile merging is not friendship removal.
 
-There is no public friendship block/remove action in the current app. Do not add a database deletion trigger or speculative closure hook in SR-01. Missing friendships deny reminder reads/actions through current access checks; direct SQL deletion does not change reminder status. When real friendship block/remove support is added, that feature must close OPEN reminders in both directions as FRIENDSHIP_CLOSED in its transaction, serialize with sends, and prevent later recreation from restoring old access. That future lifecycle integration is not implemented in SR-01.
+## Mark as done
 
-Existing anonymous-profile merges preserve ownership/references and cannot enable sends to anonymous friends. No new general profile-merge flow is required.
+Confirm with: “This removes the reminder for both of you. You can’t undo this.” Cancel leaves it unchanged. Confirm permanently deletes the record for both participants. A repeated or concurrent losing delete returns 404. Stale links show an unavailable state.
 
-Persist reminders independently of notification read state and push delivery. Do not create a separate reminder-event table, event trigger, or outbox. CASH-32 owns lifecycle publication through the existing NATS pattern after successful database commit, followed by subscribers that insert in-app notifications and attempt push. Its publisher must cover creation and status transitions, including closure; never publish rolled-back changes. Delivery deduplication uses reminder ID plus transition in existing notification facilities. Separate reminder records are separate sends. No guarantee across a crash between commit and publish; publication failure must not undo saved state. SR-01 does not implement notification delivery or new NATS wiring.
+Create and delete must not change drafts, expenses, debts or balances. Do not emit a deletion event or outcome notification. Provide no reminder routes for editing, cancellation, decline, history, drafts or expense association. An empty list makes no claim about balances.
 
-## UI and verification
+If a friendship block or removal action exists, delete outstanding reminders in both directions in that transaction and serialize with creation. Do not add a friendship feature or treat profile merging as removal.
 
-Friend detail page: labelled send form, both sent/received OPEN reminders, clear roles/details/status, useful accessible errors, refresh list on success. ANON friends show an explanation instead of send controls. No amount. Disable in-flight submissions and retain failed input. No UUID generation or retry-key tracking in the form/client. Retain the prepared timestamp while retrying unchanged input so timezone changes do not change a pending submission's meal time.
+## Errors
 
-Test send/list/retrieve, validation, privacy, lowercase/space/null-timestamp duplicate checks, repeated/concurrent requests under the revised non-idempotent contract, and access denial for missing friendships plus existing merge safety. Test labels, keyboard submission, failed input retention, pending guard, date conversion/local rendering, and friend-page entry point. Generate backend OpenAPI and frontend types. No new dependencies.
+- 401: no valid session.
+- 404: unknown or deleted resource, outsider, inactive friendship or inaccessible reminder.
+- 409: matching reminder on creation, or anonymous send while private reminders remain out of scope.
+- 422: invalid UUID, blank or oversized description, or missing, null or invalid meal timestamp on creation.
+- 500: unexpected server failure.
 
-Manual cancellation/decline, history UI, bill creation/linking, and notifications remain later slices. No scheduled alerts, resend action, public reminders, or amounts. SR-01 has no duplicate-deletion UI; SR-02 owns cancellation.
+## Compatibility and rollout
+
+Update server DTOs, generated OpenAPI, frontend generated types and all client consumers together. Deploy the server before or with the client: the client must not call DELETE before the server supports it. An old client that omits the date receives 422 and must update.
+
+Remove `status`, `closedAt` and `expenseId` from the public response and client. Retain the database columns and the OPEN filter for compatibility, so terminal records cannot appear as outstanding. Do not run a destructive data migration in CASH-29. Check legacy terminal rows and review any later column or data removal separately.
+
+## Verification
+
+Use HTTP integration tests for creation, reload, dates, duplicates, authorization, concurrent deletion and unchanged finances. Use browser tests for date defaults, keyboard confirmation, cancellation, removal from both views and the existing CASH-46 share/copy flow. No new dependencies.

@@ -33,6 +33,25 @@ test("registered meals require a local date and default to today", async ({ page
   expect(posts(api)).toHaveLength(0);
 });
 
+test("a nonexistent local meal date is rejected without sending and an ordinary date still saves", async ({ page, context, servers, api }) => {
+  const clock = await context.newCDPSession(page);
+  await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Pacific/Apia" });
+  api.fail = 0;
+  await page.goto(servers.absent + "friends/friendship/reminders");
+  await description(page).fill("Island lunch");
+  await date(page).fill("2011-12-30");
+  await enter(page);
+  await expect(page.locator("#split-error")).toHaveText("Choose a meal date that exists in your time zone.");
+  expect(posts(api)).toHaveLength(0);
+  await expect(date(page)).toHaveValue("2011-12-30");
+  await expect(description(page)).toHaveValue("Island lunch");
+  await date(page).fill("2011-12-31");
+  await expect(page.locator("#split-error")).toBeEmpty();
+  await enter(page);
+  await expect(page.getByRole("status")).toContainText("Split reminder sent.");
+  expect(reminderBody.parse(posts(api)[0].body).mealDate).toBe("2011-12-30T10:00:00.000Z");
+});
+
 test("keyboard send retains fields on errors, retries dates, guards duplicate sends and refreshes lists", async ({ page, context, servers, api }) => {
   const clock = await context.newCDPSession(page);
   await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
@@ -57,6 +76,7 @@ test("keyboard send retains fields on errors, retries dates, guards duplicate se
   await expect(description(page)).toHaveValue("Lunch");
   await expect(date(page)).toHaveValue("2026-07-04");
   await expect(page.getByRole("alert")).not.toBeEmpty();
+  await expect(page.getByText("Could not send split reminder", { exact: true })).toBeVisible();
   expect(reminderBody.parse(posts(api)[0].body).mealDate).toBe("2026-07-03T15:00:00.000Z");
   expect(posts(api).every(request => !request.headers["idempotency-key"])).toBe(true);
   api.fail = 409;
@@ -96,7 +116,7 @@ test("keyboard send retains fields on errors, retries dates, guards duplicate se
   expect(posts(api)).toHaveLength(5);
   api.release();
   await expect(description(page)).toHaveValue("");
-  await expect(page.getByRole("status")).toContainText("Split reminder sent.");
+  await expect(page.getByRole("form").getByRole("status")).toContainText("Split reminder sent.");
   await expect(page.locator("li").filter({ hasText: "Dinner" }).first()).toBeVisible();
   expect(posts(api).map(call => call.path)).toEqual(Array(5).fill("/api/v1/friendships/friendship/split-reminders"));
   await expect.poll(() => gets(api).length).toBeGreaterThan(before);
@@ -450,6 +470,7 @@ test("anonymous validation and server errors preserve the draft; only saved meal
   await expect.poll(() => posts(api).length).toBe(1);
   await expect(page.getByRole("alert")).not.toBeEmpty();
   await expect(description(page)).toHaveValue("🍜".repeat(200));
+  await expect(page.getByText("Could not send split reminder", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Preview message", exact: true })).toHaveCount(0);
   api.fail = 409;
   await enter(page);
@@ -464,7 +485,7 @@ test("anonymous validation and server errors preserve the draft; only saved meal
   await expect(description(page)).toHaveValue("🍜".repeat(200));
   api.fail = 0;
   await enter(page);
-  await expect(page.getByRole("listitem")).toContainText("🍜".repeat(200));
+  await expect(page.locator("main").getByRole("listitem")).toContainText("🍜".repeat(200));
   await expect(description(page)).toHaveValue("");
 });
 
@@ -499,6 +520,32 @@ test("private deletion needs keyboard confirmation; cancel and server failure pr
   await page.reload();
   await expect(page.getByText("No open reminders.", { exact: true })).toBeVisible();
   expect(api.calls.filter(call => call.method !== "GET").map(call => call.path)).toEqual(["/api/v1/friendships/anonymous/split-reminders", "/api/v1/split-reminders/sent", "/api/v1/split-reminders/sent"]);
+});
+
+test("a stale private confirmation cannot delete a reminder after external linking", async ({ page, servers, api }) => {
+  api.fail = 0;
+  await page.goto(servers.absent + "friends/anonymous/reminders");
+  await description(page).fill("Private lunch");
+  await enter(page);
+  const saved = page.getByRole("listitem").filter({ hasText: "Private lunch" });
+  await saved.getByRole("button", { name: "Mark as done" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toHaveAccessibleDescription("This permanently removes your private reminder. Only your list changes. You can’t undo this.");
+  api.link();
+  const response = page.waitForResponse(response => response.request().method() === "DELETE");
+  await dialog.getByRole("button", { name: "Mark as done" }).click();
+  expect((await response).status()).toBe(404);
+  await expect(page.getByText("Friend not found", { exact: true })).toBeVisible();
+  expect(api.calls.filter(call => call.method === "DELETE").map(call => call.search)).toEqual(["?friendshipId=anonymous"]);
+  await navigate(page, "/friends/friendship/reminders");
+  await expect(saved).toContainText("Sent by you · Your friend paid");
+  await saved.getByRole("button", { name: "Mark as done" }).click();
+  await expect(dialog).toHaveAccessibleDescription("This removes the reminder for both of you. You can’t undo this.");
+  await dialog.getByRole("button", { name: "Mark as done" }).click();
+  await expect(saved).toHaveCount(0);
+  await page.reload();
+  await expect(saved).toHaveCount(0);
+  expect(api.calls.filter(call => call.method === "DELETE").map(call => call.search)).toEqual(["?friendshipId=anonymous", "?friendshipId=friendship"]);
 });
 
 test("registration keeps reminders private; manual linking warns, cancels, retries and opens the registered flow", async ({ page, servers, api }) => {
@@ -545,11 +592,18 @@ test("registration keeps reminders private; manual linking warns, cancels, retri
   await expect(transferred.getByRole("button", { name: "Preview message" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send split reminder", exact: true })).toBeVisible();
   await expect(description(page)).toHaveValue("");
-  api.fail = 409;
+  await description(page).fill("  PRIVATE   lunch  ");
+  await date(page).fill("2026-12-12");
+  const duplicate = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/split-reminders"));
+  await enter(page);
+  expect((await duplicate).status()).toBe(409);
+  await expect(page.locator("#split-error")).toHaveText("This meal already has an open reminder.");
   await description(page).fill("Explicit in-app lunch");
   await enter(page);
-  await expect(page.getByRole("alert")).toHaveText("This meal already has an open reminder.");
-  expect(posts(api).map(call => call.path)).toEqual(["/api/v1/friendships/anonymous/split-reminders", "/api/v1/friendships/friendship/split-reminders"]);
+  await expect(page.getByRole("form").getByRole("status")).toContainText("Split reminder sent.");
+  await expect(page.getByRole("listitem").filter({ hasText: "Explicit in-app lunch" })).toBeVisible();
+  await expect(transferred).toBeVisible();
+  expect(posts(api).map(call => call.path)).toEqual(["/api/v1/friendships/anonymous/split-reminders", "/api/v1/friendships/friendship/split-reminders", "/api/v1/friendships/friendship/split-reminders"]);
   expect(api.calls.filter(call => call.method !== "GET" && !call.path.includes("split-reminders")).map(call => call.path)).toEqual(["/api/v1/profile/associate", "/api/v1/profile/associate"]);
 });
 

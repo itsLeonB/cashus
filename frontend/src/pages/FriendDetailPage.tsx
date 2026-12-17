@@ -65,7 +65,7 @@ function FriendDetailPageContent() {
     );
   }
 
-  if (!friendship) {
+  if (!friendship || (isError && error.status === 404)) {
     return (
       <div className="text-center py-16">
         <p className="text-muted-foreground">Friend not found</p>

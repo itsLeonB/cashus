@@ -8,7 +8,7 @@ import type { SplitReminder } from "../src/lib/api/types";
 
 export { expect };
 export const reminderBody = z.strictObject({ description: z.string(), mealDate: z.iso.datetime() });
-type Call = { path: string; method: string; body: unknown; headers: Record<string, string> };
+type Call = { path: string; search: string; method: string; body: unknown; headers: Record<string, string> };
 export type MockApi = {
   viewer: "me" | "friend";
   loginFailure: boolean;
@@ -25,6 +25,7 @@ export type MockApi = {
   longNames: boolean;
   registered: boolean;
   linked: boolean;
+  link: () => void;
   associateFailure: boolean;
 };
 
@@ -70,6 +71,15 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
       viewer: "me", loginFailure: false, calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
       name: "Test Friend", balances: { IDR: { netBalance: "1000000" } }, longNames: false,
       registered: false, linked: false, associateFailure: false, holdDetail: false, detailUnavailable: false, releaseDetail: () => {},
+      link: () => {
+        api.linked = true;
+        for (const reminder of reminders) {
+          if (reminder.friendshipId === "anonymous") {
+            reminder.friendshipId = "friendship";
+            reminder.recipientProfileId = "friend";
+          }
+        }
+      },
     };
     const unexpected: string[] = [];
     const meal = { friendshipId: "friendship", mealDate: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
@@ -97,7 +107,7 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
       let body: unknown = null;
       if (request.postData()) body = JSON.parse(request.postData() ?? "null");
       const pathname = url.pathname;
-      api.calls.push({ path: pathname, method, body, headers: request.headers() });
+      api.calls.push({ path: pathname, search: url.search, method, body, headers: request.headers() });
       const json = async (data: unknown, status = 200) => route.fulfill({ status, json: { data } });
       if (pathname === "/api/v1/auth/login" && method === "POST") {
         expect(body).toEqual({ email: "me@example.test", password: "password" });
@@ -126,7 +136,14 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
             await route.fulfill({ status: api.fail, json: { detail: api.fail === 409 ? "This meal already has an open reminder." : "Lost response" } }); return;
           }
           const friendshipId = pathname.split("/")[4];
-          const sent = { ...meal, ...data, friendshipId, id: ++nextReminder === 1 ? "sent" : `sent-${nextReminder}`, senderProfileId: api.viewer, recipientProfileId: friendshipId === "anonymous" ? "anonymous-friend" : api.viewer === "me" ? "friend" : "me" };
+          const description = data.description.replace(/\p{White_Space}+/gu, " ").trim();
+          const recipientProfileId = friendshipId === "anonymous" ? "anonymous-friend" : api.viewer === "me" ? "friend" : "me";
+          if (reminders.some(item => item.senderProfileId === api.viewer && item.recipientProfileId === recipientProfileId &&
+            item.description.replace(/\p{White_Space}+/gu, " ").trim().toLowerCase() === description.toLowerCase() &&
+            item.mealDate !== null && Date.parse(item.mealDate) === Date.parse(data.mealDate))) {
+            await route.fulfill({ status: 409, json: { detail: "This meal already has an open reminder." } }); return;
+          }
+          const sent = { ...meal, ...data, description, friendshipId, id: ++nextReminder === 1 ? "sent" : `sent-${nextReminder}`, senderProfileId: api.viewer, recipientProfileId };
           reminders.unshift(sent);
           await json(sent, 201); return;
         }
@@ -135,7 +152,10 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
         if (api.hold) await new Promise<void>(resolve => { api.release = resolve; });
         if (api.fail === 500) { await route.fulfill({ status: 500, json: { detail: "Server error" } }); return; }
         const index = reminders.findIndex(item => pathname.endsWith(`/${item.id}`));
-        if (index === -1) { await route.fulfill({ status: 404 }); return; }
+        const expectedFriendship = url.searchParams.get("friendshipId");
+        if (index === -1 || (expectedFriendship !== null && reminders[index].friendshipId !== expectedFriendship)) {
+          await route.fulfill({ status: 404, json: { detail: "Reminder not found" } }); return;
+        }
         reminders.splice(index, 1);
         if (api.fail === 404) { await route.fulfill({ status: 404, json: { detail: "Reminder not found" } }); return; }
         await route.fulfill({ status: 204 }); return;
@@ -149,13 +169,7 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
         if (api.associateFailure) {
           await route.fulfill({ status: 500, json: { detail: "Could not link profiles" } }); return;
         }
-        api.linked = true;
-        for (const reminder of reminders) {
-          if (reminder.friendshipId === "anonymous") {
-            reminder.friendshipId = "friendship";
-            reminder.recipientProfileId = "friend";
-          }
-        }
+        api.link();
         await route.fulfill({ status: 204 }); return;
       }
       if (method === "GET") {

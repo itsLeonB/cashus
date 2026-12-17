@@ -7,6 +7,7 @@ export const splitRemindersApi = {
     apiClient.post<SplitReminder>(`/friendships/${friendshipId}/split-reminders`, data),
   list: (friendshipId: string) =>
     apiClient.get<SplitReminder[]>(`/friendships/${friendshipId}/split-reminders`),
-  remove: (id: string) => apiClient.delete<void>(`/split-reminders/${id}`),
+  remove: (id: string, friendshipId: string) =>
+    apiClient.delete<void>(`/split-reminders/${encodeURIComponent(id)}?friendshipId=${encodeURIComponent(friendshipId)}`),
   get: (id: string) => apiClient.get<SplitReminder>(`/split-reminders/${encodeURIComponent(id)}`),
 };

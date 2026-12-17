@@ -46,6 +46,11 @@ export function SplitReminderForm({ onSend, draftKey, privateReminder = false }:
         setError("Choose a meal date.");
         return;
       }
+      const [year, month, day] = mealDate.split("-").map(Number);
+      if (date.getFullYear() !== year || date.getMonth() + 1 !== month || date.getDate() !== day) {
+        setError("Choose a meal date that exists in your time zone.");
+        return;
+      }
       submission.current = { payload, data: { description: normalized, mealDate: date.toISOString() } };
     }
     busy.current = true;

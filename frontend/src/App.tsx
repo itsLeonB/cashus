@@ -36,6 +36,7 @@ const ResetPasswordPage = lazy(() => import("@/pages/auth/ResetPasswordPage"));
 const OAuthCallbackPage = lazy(() => import("@/pages/auth/OAuthCallbackPage"));
 const FriendsPage = lazy(() => import("@/pages/FriendsPage"));
 const FriendDetailPage = lazy(() => import("@/pages/FriendDetailPage"));
+const SplitReminderPage = lazy(() => import("@/pages/SplitReminderPage"));
 const ExpensesPage = lazy(() => import("@/pages/ExpensesPage"));
 const ExpenseDetailPage = lazy(() => import("@/pages/ExpenseDetailPage"));
 const ProfilePage = lazy(() => import("@/pages/ProfilePage"));
@@ -122,6 +123,7 @@ const App = () => {
                         path="/friends/:friendId/*"
                         element={<FriendDetailPage />}
                       />
+                      <Route path="/split-reminders/:reminderId" element={<SplitReminderPage />} />
                       <Route path="/expenses" element={<ExpensesPage />} />
                       <Route
                         path="/expenses/:expenseId"

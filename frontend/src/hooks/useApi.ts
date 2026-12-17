@@ -23,6 +23,7 @@ import { profilesApi } from "@/lib/api/profiles";
 import { queryKeys } from "@/lib/queryKeys";
 import { notificationApi } from "@/lib/api/notifications";
 import { planApi } from "@/lib/api/plan";
+import type { ApiError, SplitReminder } from "@/lib/api/types";
 import { splitRemindersApi, type SendSplitReminder } from "@/lib/api/split-reminders";
 
 export function useSplitReminders(friendshipId: string, enabled = true) {
@@ -30,12 +31,15 @@ export function useSplitReminders(friendshipId: string, enabled = true) {
     queryKey: queryKeys.splitReminders.open(friendshipId),
     queryFn: () => splitRemindersApi.list(friendshipId),
     enabled: !!friendshipId && enabled,
+    staleTime: 0,
   });
 }
 export function useSplitReminder(id: string) {
-  return useQuery({
+  return useQuery<SplitReminder, ApiError>({
     queryKey: queryKeys.splitReminders.detail(id),
     queryFn: () => splitRemindersApi.get(id),
+    retry: false,
+    staleTime: 0,
     enabled: !!id,
   });
 }
@@ -46,6 +50,18 @@ export function useSendSplitReminder(friendshipId: string) {
       splitRemindersApi.send(friendshipId, data),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.open(friendshipId) });
+    },
+  });
+}
+
+export function useDeleteSplitReminder(friendshipId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: splitRemindersApi.remove,
+    onSettled: (_, error: ApiError | null, id) => {
+      if (error && error.status !== 404) return;
+      queryClient.removeQueries({ queryKey: queryKeys.splitReminders.detail(id) });
+      return queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.open(friendshipId) });
     },
   });
 }

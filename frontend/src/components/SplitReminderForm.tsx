@@ -7,11 +7,16 @@ import type { SendSplitReminder } from "@/lib/api/split-reminders";
 
 const drafts = new Map<string, { description: string; mealDate: string }>();
 
+function localToday() {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(value => String(value).padStart(2, "0")).join("-");
+}
+
 export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
   draftKey?: string;
 } & ({ chat: true; onSend?: never } | { chat?: false; onSend: (data: SendSplitReminder) => Promise<void> })>) {
   const [description, setDescription] = useState(() => drafts.get(draftKey ?? "")?.description ?? "");
-  const [mealDate, setMealDate] = useState(() => drafts.get(draftKey ?? "")?.mealDate ?? "");
+  const [mealDate, setMealDate] = useState(() => drafts.get(draftKey ?? "")?.mealDate ?? (chat ? "" : localToday()));
   const previewVersion = useRef(0);
   const saveDraft = (description: string, mealDate: string) => {
     previewVersion.current += 1;
@@ -45,10 +50,11 @@ export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
         setError("Choose a date within UTC years 0001–9999.");
         return;
       }
-      submission.current = {
-        payload,
-        data: { description: normalized, mealDate: date?.toISOString() ?? null },
-      };
+      if (!chat && !date) {
+        setError("Choose a meal date.");
+        return;
+      }
+      if (date) submission.current = { payload, data: { description: normalized, mealDate: date.toISOString() } };
     }
     if (chat) {
       previewVersion.current += 1;
@@ -69,7 +75,7 @@ export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
       submission.current = null;
       if (draftKey && drafts.get(draftKey) === submittedDraft) drafts.delete(draftKey);
       setDescription("");
-      setMealDate("");
+      setMealDate(localToday());
       setSuccess(true);
     } catch (cause) {
       setError(getApiErrorMessage(cause, "Could not send split reminder. Try again."));
@@ -82,8 +88,8 @@ export function SplitReminderForm({ onSend, draftKey, chat = false }: Readonly<{
       <div><Label htmlFor="split-description">Meal description</Label>
         <Input id="split-description" name="description" required value={description}
           aria-describedby="split-error" onChange={(event) => { setDescription(event.target.value); saveDraft(event.target.value, mealDate); setError(""); setPreview(""); setFeedback(""); }} /></div>
-      <div><Label htmlFor="split-meal-date">Meal date (optional)</Label>
-        <Input id="split-meal-date" name="mealDate" type="date" min="0001-01-01" max="9999-12-31"
+      <div><Label htmlFor="split-meal-date">Meal date{chat && " (optional)"}</Label>
+        <Input id="split-meal-date" name="mealDate" type="date" required={!chat} min="0001-01-01" max="9999-12-31"
           aria-describedby="split-error" value={mealDate} onChange={(event) => { setMealDate(event.target.value); saveDraft(description, event.target.value); setError(""); setPreview(""); setFeedback(""); }} /></div>
       <Button type="submit">{chat ? "Preview message" : pending ? "Sending…" : "Send split reminder"}</Button>
     </fieldset>

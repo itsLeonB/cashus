@@ -137,6 +137,32 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("outstanding meals sort by creation time then descending ID", func(t *testing.T) {
+		const newest = "00000000-0000-4000-8000-000000000001"
+		const olderLowID = "00000000-0000-4000-8000-000000000002"
+		const olderHighID = "00000000-0000-4000-8000-000000000003"
+		require.NoError(t, db.Exec(`INSERT INTO split_reminders(id, friendship_id, sender_profile_id, recipient_profile_id, description, status, created_at)
+			VALUES (?, ?, ?, ?, 'newest', 'OPEN', '2026-01-02T00:00:00Z'),
+			       (?, ?, ?, ?, 'older low ID', 'OPEN', '2026-01-01T00:00:00Z'),
+			       (?, ?, ?, ?, 'older high ID', 'OPEN', '2026-01-01T00:00:00Z')`,
+			newest, friendship, actor, recipient, olderLowID, friendship, actor, recipient, olderHighID, friendship, recipient, actor).Error)
+		for _, participant := range []string{actor, recipient} {
+			list := reminderRequest(router, "GET", path, "", participant)
+			require.Equal(t, 200, list.Code, list.Body.String())
+			var envelope struct {
+				Data []struct {
+					ID string `json:"id"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(list.Body.Bytes(), &envelope))
+			require.Len(t, envelope.Data, 3)
+			assert.Equal(t, []string{newest, olderHighID, olderLowID}, []string{envelope.Data[0].ID, envelope.Data[1].ID, envelope.Data[2].ID})
+		}
+		for _, id := range []string{newest, olderLowID, olderHighID} {
+			require.Equal(t, 204, reminderRequest(router, "DELETE", "/api/v1/split-reminders/"+id, "", actor).Code)
+		}
+	})
+
 	for _, invalid := range []string{`{"description":"meal"}`, `{"description":"meal","mealDate":null}`} {
 		assert.Equal(t, 422, reminderRequest(router, "POST", path, invalid, actor).Code)
 	}

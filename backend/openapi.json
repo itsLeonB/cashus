@@ -2283,14 +2283,13 @@
             "type": "string"
           },
           "mealDate": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
-          "description"
+          "description",
+          "mealDate"
         ],
         "type": "object"
       },
@@ -2321,25 +2320,12 @@
       "SplitReminderResponse": {
         "additionalProperties": false,
         "properties": {
-          "closedAt": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
           },
           "description": {
             "type": "string"
-          },
-          "expenseId": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "friendshipId": {
             "type": "string"
@@ -2360,16 +2346,6 @@
           "senderProfileId": {
             "type": "string"
           },
-          "status": {
-            "enum": [
-              "OPEN",
-              "CANCELLED",
-              "DECLINED",
-              "COMPLETED",
-              "FRIENDSHIP_CLOSED"
-            ],
-            "type": "string"
-          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -2382,11 +2358,8 @@
           "recipientProfileId",
           "description",
           "mealDate",
-          "status",
           "createdAt",
-          "updatedAt",
-          "closedAt",
-          "expenseId"
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -6587,6 +6560,43 @@
       }
     },
     "/api/v1/split-reminders/{reminderID}": {
+      "delete": {
+        "operationId": "delete-split-reminder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminderID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Mark a split reminder as done for both friends",
+        "tags": [
+          "split-reminders"
+        ]
+      },
       "get": {
         "operationId": "get-split-reminder",
         "parameters": [

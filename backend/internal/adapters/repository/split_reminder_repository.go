@@ -22,6 +22,7 @@ func NewSplitReminderRepository(db *gorm.DB) *splitReminderRepository {
 
 type reminderRow struct {
 	dto.SplitReminderResponse `gorm:"embedded"`
+	Status                    string
 }
 
 func (reminderRow) TableName() string { return "split_reminders" }
@@ -38,7 +39,7 @@ func accessibleFriendship(db *gorm.DB, actor, id uuid.UUID) (users.Friendship, e
 	return f, nil
 }
 
-func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uuid.UUID, body dto.SendSplitReminderRequest) (dto.SplitReminderResponse, error) {
+func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uuid.UUID, description string, mealDate time.Time) (dto.SplitReminderResponse, error) {
 	var row reminderRow
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		f, err := accessibleFriendship(tx, actor, friendship)
@@ -52,32 +53,18 @@ func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uu
 		if recipient == actor {
 			recipient = f.ProfileID2
 		}
-		var mealDate *time.Time
-		if body.MealDate != nil {
-			parsed, err := time.Parse(time.RFC3339Nano, *body.MealDate)
-			if err != nil {
-				return ungerr.Wrap(err, "parse meal timestamp")
-			}
-			normalized := parsed.UTC().Truncate(time.Microsecond)
-			mealDate = &normalized
-		}
-		query := tx.Where("sender_profile_id = ? AND recipient_profile_id = ? AND status = 'OPEN'", actor, recipient)
-		if mealDate == nil {
-			query = query.Where("meal_date IS NULL")
-		} else {
-			query = query.Where("meal_date = ?", *mealDate)
-		}
+		query := tx.Where("sender_profile_id = ? AND recipient_profile_id = ? AND status = 'OPEN' AND meal_date = ?", actor, recipient, mealDate)
 		var candidates []reminderRow
 		if err := query.Find(&candidates).Error; err != nil {
 			return ungerr.Wrap(err, "check duplicate reminder")
 		}
-		description := strings.ToLower(body.Description)
+		normalized := strings.ToLower(description)
 		for _, candidate := range candidates {
-			if strings.ToLower(candidate.Description) == description {
+			if strings.ToLower(candidate.Description) == normalized {
 				return ungerr.ConflictError("an open reminder already exists for this meal")
 			}
 		}
-		row = reminderRow{SplitReminderResponse: dto.SplitReminderResponse{FriendshipID: friendship, SenderProfileID: actor, RecipientProfileID: recipient, Description: body.Description, MealDate: mealDate, Status: "OPEN"}}
+		row = reminderRow{SplitReminderResponse: dto.SplitReminderResponse{FriendshipID: friendship, SenderProfileID: actor, RecipientProfileID: recipient, Description: description, MealDate: &mealDate}, Status: "OPEN"}
 		row.CreatedAt = time.Now().UTC().Truncate(time.Microsecond)
 		row.UpdatedAt = row.CreatedAt
 		if err := tx.Create(&row).Error; err != nil {
@@ -97,11 +84,15 @@ func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uu
 func (r *splitReminderRepository) List(ctx context.Context, actor, friendship uuid.UUID) ([]dto.SplitReminderResponse, error) {
 	result := []dto.SplitReminderResponse{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := accessibleFriendship(tx, actor, friendship); err != nil {
+		f, err := accessibleFriendship(tx, actor, friendship)
+		if err != nil {
 			return err
 		}
+		if f.Type != users.Real {
+			return ungerr.NotFoundError("friendship not found")
+		}
 		var rows []reminderRow
-		if err := tx.Where("friendship_id = ? AND status = 'OPEN' AND (sender_profile_id = ? OR recipient_profile_id = ?)", friendship, actor, actor).Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
+		if err := outstanding(tx, actor).Where("friendship_id = ?", friendship).Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
 			return ungerr.Wrap(err, "list reminders")
 		}
 		for _, row := range rows {
@@ -117,24 +108,40 @@ func (r *splitReminderRepository) List(ctx context.Context, actor, friendship uu
 	})
 	return result, err
 }
+func outstanding(db *gorm.DB, actor uuid.UUID) *gorm.DB {
+	friendship := db.Table("friendships").Select("1").
+		Where("id = split_reminders.friendship_id AND type = ?", users.Real).
+		Where(`(profile_id1 = sender_profile_id AND profile_id2 = recipient_profile_id)
+			OR (profile_id1 = recipient_profile_id AND profile_id2 = sender_profile_id)`)
+	return db.Where("status = 'OPEN' AND (sender_profile_id = ? OR recipient_profile_id = ?)", actor, actor).
+		Where("EXISTS (?)", friendship)
+}
+
 func (r *splitReminderRepository) Get(ctx context.Context, actor, id uuid.UUID) (dto.SplitReminderResponse, error) {
 	var row reminderRow
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Where("id = ? AND (sender_profile_id = ? OR recipient_profile_id = ?)", id, actor, actor).Take(&row).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ungerr.NotFoundError("reminder not found")
-		}
-		if err != nil {
-			return ungerr.Wrap(err, "read reminder")
-		}
-		_, err = accessibleFriendship(tx, actor, row.FriendshipID)
-		return err
-	})
+	err := outstanding(r.db.WithContext(ctx), actor).Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return dto.SplitReminderResponse{}, ungerr.NotFoundError("reminder not found")
+	}
+	if err != nil {
+		return dto.SplitReminderResponse{}, ungerr.Wrap(err, "read reminder")
+	}
 	if row.MealDate != nil {
 		utc := row.MealDate.UTC()
 		row.MealDate = &utc
 	}
 	row.CreatedAt = row.CreatedAt.UTC()
 	row.UpdatedAt = row.UpdatedAt.UTC()
-	return row.SplitReminderResponse, err
+	return row.SplitReminderResponse, nil
+}
+
+func (r *splitReminderRepository) Delete(ctx context.Context, actor, id uuid.UUID) error {
+	result := outstanding(r.db.WithContext(ctx), actor).Where("id = ?", id).Delete(&reminderRow{})
+	if result.Error != nil {
+		return ungerr.Wrap(result.Error, "delete reminder")
+	}
+	if result.RowsAffected == 0 {
+		return ungerr.NotFoundError("reminder not found")
+	}
+	return nil
 }

@@ -26,6 +26,18 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+func TestSplitReminderRoutesRequireSession(t *testing.T) {
+	router, jar, _ := migrationRouter(t, "")
+	const list = "/api/v1/friendships/11111111-1111-1111-1111-111111111111/split-reminders"
+	const single = "/api/v1/split-reminders/22222222-2222-2222-2222-222222222222"
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, list}, {http.MethodPost, list}, {http.MethodGet, single}, {http.MethodDelete, single},
+	} {
+		response := migrationServe(router, jar, route.method, route.path, "")
+		assert.Equal(t, http.StatusUnauthorized, response.Code, "%s %s", route.method, route.path)
+	}
+}
+
 func TestAuthCookieMigration_Login(t *testing.T) {
 	router, jar, transport := migrationRouter(t, "cashus.online")
 	seedMigrationCookies(t, jar, "cashus.online", "old")

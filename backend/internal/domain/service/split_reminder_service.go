@@ -29,14 +29,12 @@ func (s *splitReminderServiceImpl) Send(ctx context.Context, actor, friendship u
 	if n := utf8.RuneCountInString(body.Description); n < 1 || n > 200 {
 		fields["description"] = "description must contain 1–200 characters"
 	}
-	if body.MealDate != nil {
-		date, err := time.Parse(time.RFC3339Nano, *body.MealDate)
-		if err != nil || !reminderTimestampPattern.MatchString(*body.MealDate) || date.UTC().Year() < 1 || date.UTC().Year() > 9999 {
-			fields["mealDate"] = "mealDate must be an RFC3339 timestamp with a timezone"
-		}
+	date, err := time.Parse(time.RFC3339Nano, body.MealDate)
+	if err != nil || !reminderTimestampPattern.MatchString(body.MealDate) || date.UTC().Year() < 1 || date.UTC().Year() > 9999 {
+		fields["mealDate"] = "mealDate must be an RFC3339 timestamp with a timezone"
 	}
 	if len(fields) > 0 {
 		return dto.SplitReminderResponse{}, ungerr.ValidationError(fields)
 	}
-	return s.SplitReminderRepository.Send(ctx, actor, friendship, body)
+	return s.SplitReminderRepository.Send(ctx, actor, friendship, body.Description, date.UTC().Truncate(time.Microsecond))
 }

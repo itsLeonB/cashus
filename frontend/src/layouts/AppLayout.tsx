@@ -67,14 +67,14 @@ export function AppLayout() {
     return (
       <Navigate
         to="/login?expired=true"
-        state={{ from: location.pathname }}
+        state={{ from: location.pathname + location.search + location.hash }}
         replace
       />
     );
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location.pathname + location.search + location.hash }} replace />;
   }
 
   return (

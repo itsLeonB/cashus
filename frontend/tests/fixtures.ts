@@ -4,16 +4,21 @@ import react from "@vitejs/plugin-react-swc";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { z } from "zod";
+import type { SplitReminder } from "../src/lib/api/types";
 
 export { expect };
-export const reminderBody = z.object({ description: z.string(), mealDate: z.string().nullable() });
-export type ReminderBody = z.infer<typeof reminderBody>;
+export const reminderBody = z.strictObject({ description: z.string(), mealDate: z.iso.datetime() });
 type Call = { path: string; method: string; body: unknown; headers: Record<string, string> };
 export type MockApi = {
+  viewer: "me" | "friend";
+  loginFailure: boolean;
   calls: Call[];
   fail: number;
   hold: boolean;
   release: () => void;
+  holdDetail: boolean;
+  detailUnavailable: boolean;
+  releaseDetail: () => void;
   completed: number;
   name: string;
   balances: Record<string, { netBalance: string }>;
@@ -23,7 +28,8 @@ export type MockApi = {
 };
 
 type Servers = Record<"absent" | "empty" | "configured", string>;
-export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
+export const test = base.extend<{ api: MockApi; authState: "present" | "anonymous" | "expired" }, { servers: Servers }>({
+  authState: ["present", { option: true }],
   // Playwright requires destructuring for fixture dependency discovery.
   // oxlint-disable-next-line no-empty-pattern
   servers: [async ({}, use) => {
@@ -57,15 +63,22 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       await use(urls);
     } finally { await Promise.all(running.map(server => server.close())); }
   }, { scope: "worker" }],
-  api: [async ({ context, servers }, use) => {
+  api: [async ({ context, servers, authState }, use) => {
+    let signedIn = authState === "present";
     const api: MockApi = {
-      calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
+      viewer: "me", loginFailure: false, calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
       name: "Test Friend", balances: { IDR: { netBalance: "1000000" } }, longNames: false,
-      registered: false, linked: false,
+      registered: false, linked: false, holdDetail: false, detailUnavailable: false, releaseDetail: () => {},
     };
     const unexpected: string[] = [];
-    let sent: (ReminderBody & { id: string; senderProfileId: string; status: string })[] = [];
-    await context.addInitScript(() => localStorage.setItem("csrfToken", "fixture-only"));
+    const meal = { friendshipId: "friendship", mealDate: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
+    const reminders: SplitReminder[] = [
+      { ...meal, id: "a", senderProfileId: "friend", recipientProfileId: "me", description: "Dinner" },
+      { ...meal, id: "b", senderProfileId: "me", recipientProfileId: "friend", description: "Lunch" },
+    ];
+    await context.addInitScript(authState => {
+      if (authState !== "anonymous") localStorage.setItem("csrfToken", "fixture-only");
+    }, authState);
     await context.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -84,13 +97,24 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       const pathname = url.pathname;
       api.calls.push({ path: pathname, method, body, headers: request.headers() });
       const json = async (data: unknown, status = 200) => route.fulfill({ status, json: { data } });
+      if (pathname === "/api/v1/auth/login" && method === "POST") {
+        expect(body).toEqual({ email: "me@example.test", password: "password" });
+        if (api.loginFailure) {
+          await route.fulfill({ status: 401, json: { detail: "Invalid email or password" } }); return;
+        }
+        signedIn = true;
+        await json({ message: "Logged in", csrfToken: "fixture-login" }); return;
+      }
+      if ((pathname === "/api/v1/profile" && method === "GET" && !signedIn) || (pathname === "/api/v1/auth/refresh" && method === "PUT")) {
+        await route.fulfill({ status: 401, json: { detail: "Session expired" } }); return;
+      }
       if ((pathname === "/api/v1/friendships/friend/split-reminders" ||
         (api.linked && /^\/api\/v1\/friendships\/anonymous(?:\/split-reminders)?$/.test(pathname))) && ["GET", "POST"].includes(method)) {
         await route.fulfill({ status: 404, json: { detail: "Friendship not found" } }); return;
       }
       if (/^\/api\/v1\/friendships\/(friendship|second)\/split-reminders$/.test(pathname)) {
         if (method === "GET") {
-          await json([...sent, { id: "a", senderProfileId: "friend", status: "OPEN", description: "Dinner", mealDate: null }, { id: "b", senderProfileId: "me", status: "OPEN", description: "Lunch", mealDate: null }]); return;
+          await json(reminders.filter(item => item.friendshipId === pathname.split("/")[4])); return;
         }
         if (method === "POST") {
           const data = reminderBody.parse(body);
@@ -99,9 +123,19 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
           if (api.fail) {
             await route.fulfill({ status: api.fail, json: { detail: api.fail === 409 ? "This meal already has an open reminder." : "Lost response" } }); return;
           }
-          sent = [{ ...data, id: "sent", senderProfileId: "me", status: "OPEN" }];
-          await json(sent[0]); return;
+          const sent = { ...meal, ...data, friendshipId: pathname.split("/")[4], id: "sent", senderProfileId: api.viewer, recipientProfileId: api.viewer === "me" ? "friend" : "me" };
+          reminders.unshift(sent);
+          await json(sent, 201); return;
         }
+      }
+      if (method === "DELETE" && /^\/api\/v1\/split-reminders\/(a|b|sent)$/.test(pathname)) {
+        if (api.hold) await new Promise<void>(resolve => { api.release = resolve; });
+        if (api.fail === 500) { await route.fulfill({ status: 500, json: { detail: "Server error" } }); return; }
+        const index = reminders.findIndex(item => pathname.endsWith(`/${item.id}`));
+        if (index === -1) { await route.fulfill({ status: 404 }); return; }
+        reminders.splice(index, 1);
+        if (api.fail === 404) { await route.fulfill({ status: 404, json: { detail: "Reminder not found" } }); return; }
+        await route.fulfill({ status: 204 }); return;
       }
       if (pathname === "/api/v1/push/subscribe" && method === "POST") {
         await route.fulfill({ status: 204 }); return;
@@ -113,14 +147,22 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
         await route.fulfill({ status: 204 }); return;
       }
       if (method === "GET") {
+        if (pathname === "/api/v1/split-reminders/11111111-1111-4111-8111-111111111111") {
+          if (api.holdDetail) await new Promise<void>(resolve => { api.releaseDetail = resolve; });
+          const reminder = reminders.find(item => item.id === "a");
+          if (api.detailUnavailable || !reminder) {
+            await route.fulfill({ status: 404, json: { detail: "Reminder not found" } }); return;
+          }
+          await json({ ...reminder, id: "11111111-1111-4111-8111-111111111111" }); return;
+        }
         if (pathname === "/api/v1/profiles") {
           await json(api.registered ? [{ id: "friend", name: api.name, avatar: "" }] : []); return;
         }
         if (pathname === "/api/v1/profile") {
-          await json({ id: "me", name: api.longNames ? "Alexandria Extremely Long Name" : "Me", email: "me@example.test", isOnboarded: true, homeCurrency: "IDR", currentSubscription: { limits: { uploads: { canUpload: true, daily: { limit: 0 }, monthly: { limit: 0 } } } } }); return;
+          await json({ id: api.viewer, name: api.longNames ? "Alexandria Extremely Long Name" : "Me", email: "me@example.test", isOnboarded: true, homeCurrency: "IDR", currentSubscription: { limits: { uploads: { canUpload: true, daily: { limit: 0 }, monthly: { limit: 0 } } } } }); return;
         }
         if (/^\/api\/v1\/friendships\/(friendship|second|anonymous)$/.test(pathname)) {
-          await json({ friend: { profileId: pathname.endsWith("anonymous") ? "anonymous-friend" : "friend", name: api.name, type: pathname.endsWith("anonymous") ? "ANON" : "REAL", slug: "test-friend", createdAt: "2026-01-01T00:00:00Z" }, balancesPerCurrency: api.balances }); return;
+          await json({ friend: { profileId: pathname.endsWith("anonymous") ? "anonymous-friend" : api.viewer === "me" ? "friend" : "me", name: api.name, type: pathname.endsWith("anonymous") ? "ANON" : "REAL", slug: "test-friend", createdAt: "2026-01-01T00:00:00Z" }, balancesPerCurrency: api.balances }); return;
         }
         if (pathname === "/api/v1/debts/summary") { await json(api.balances); return; }
         if (["/api/v1/friend-requests/sent", "/api/v1/friend-requests/received", "/api/v1/notifications", "/api/v1/debts/recent", "/api/v1/group-expenses/recent", "/api/v1/friendships", "/api/v1/debts", "/api/v1/expenses", "/api/v1/transactions", "/api/v1/currencies", "/api/v1/transfer-methods", "/api/v1/profile/transfer-methods"].includes(pathname)) { await json([]); return; }

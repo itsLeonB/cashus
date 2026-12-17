@@ -20,20 +20,21 @@ test("validation, duplicate and inaccessible reminder errors remain available to
   for (const status of [422, 409, 404]) {
     // SAFETY: test fetch returns a real error Response for every request.
     globalThis.fetch = (async () => Response.json({ detail: "Cannot send this reminder" }, { status })) as typeof fetch;
-    await expect(splitRemindersApi.send("friend", { description: "Lunch" })).rejects.toMatchObject({
+    await expect(splitRemindersApi.send("friend", { description: "Lunch", mealDate: "2026-07-03T15:00:00Z" })).rejects.toMatchObject({
       status, detail: "Cannot send this reminder",
     });
   }
 });
 afterEach(() => { globalThis.fetch = originalFetch; });
-for (const mealDate of [null, "2026-07-03T15:00:00.123456Z"]) test(`send preserves timestamp ${mealDate} without a retry header`, async () => {
+test("send preserves timestamp without a retry header", async () => {
+  const mealDate = "2026-07-03T15:00:00.123456Z";
   // SAFETY: the replacement implements the fetch RequestInit/Response boundary used by apiClient.
   globalThis.fetch = (async (url, init) => {
     expect(String(url)).toEndWith("/friendships/friend/split-reminders");
     expect(init?.method).toBe("POST");
     expect(new Headers(init?.headers).get("Idempotency-Key")).toBeNull();
     expect(JSON.parse(String(init?.body))).toEqual({ description: "Lunch", mealDate });
-    return Response.json({ data: { id: "reminder", status: "OPEN" } }, { status: 201 });
+    return Response.json({ data: { id: "reminder", mealDate } }, { status: 201 });
   }) as typeof fetch;
-  expect(await splitRemindersApi.send("friend", { description: "Lunch", mealDate })).toEqual({ id: "reminder", status: "OPEN" });
+  expect(await splitRemindersApi.send("friend", { description: "Lunch", mealDate })).toEqual({ id: "reminder", mealDate });
 });

@@ -20,6 +20,19 @@ async function navigate(page: Page, path: string) {
   await page.evaluate(path => { history.pushState({}, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path);
 }
 
+test("registered meals require a local date and default to today", async ({ page, context, servers, api }) => {
+  const clock = await context.newCDPSession(page);
+  await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
+  await page.clock.setFixedTime(new Date("2026-07-03T20:00:00Z"));
+  await page.goto(servers.absent + "friends/friendship/reminders");
+  await expect(date(page)).toHaveValue("2026-07-04");
+  await description(page).fill("Supper");
+  await date(page).fill("");
+  await enter(page);
+  await expect(date(page)).toBeFocused();
+  expect(posts(api)).toHaveLength(0);
+});
+
 test("keyboard send retains fields on errors, retries dates, guards duplicate sends and refreshes lists", async ({ page, context, servers, api }) => {
   const clock = await context.newCDPSession(page);
   await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
@@ -93,6 +106,106 @@ test("keyboard send retains fields on errors, retries dates, guards duplicate se
   expect(posts(api).every(request => !("idempotency-key" in request.headers))).toBe(true);
 });
 
+test("either friend can cancel or confirm with the keyboard and both see removal after reload", async ({ page, servers, api }) => {
+  api.fail = 0;
+  await page.goto(servers.absent + "friends/friendship/reminders");
+  const dinner = page.getByRole("listitem").filter({ hasText: "Dinner" });
+  const lunch = page.getByRole("listitem").filter({ hasText: "Lunch" });
+  await expect(dinner).toContainText("Sent by your friend · You paid");
+  await expect(lunch).toContainText("Sent by you · Your friend paid");
+  await expect(dinner.locator("time")).toHaveCount(0);
+  const done = dinner.getByRole("button", { name: "Mark as done" });
+  await done.press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toHaveAccessibleDescription("This removes the reminder for both of you. You can’t undo this.");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(done).toBeFocused();
+  expect(api.calls.filter(call => call.method === "DELETE")).toEqual([]);
+  await done.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(dinner).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Open reminders" })).toBeFocused();
+  await back(page);
+  await expect(page.locator("[data-reminder-inbox]")).toHaveAccessibleName("Reminders, 0 received open");
+  await open(page);
+  await lunch.getByRole("button", { name: "Mark as done" }).press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No open reminders.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open reminders" })).toBeFocused();
+  expect(api.calls.filter(call => call.method === "DELETE").map(call => call.path)).toEqual(["/api/v1/split-reminders/a", "/api/v1/split-reminders/b"]);
+  await page.reload();
+  await expect(page.getByText("No open reminders.")).toBeVisible();
+  api.viewer = "friend";
+  await page.reload();
+  await expect(page.getByText("No open reminders.")).toBeVisible();
+});
+
+test("a pending removal prevents repeats, a failure allows retry and a stale reminder is unavailable", async ({ page, servers, api }) => {
+  api.hold = true;
+  await page.goto(servers.absent + "friends/friendship/reminders");
+  const dinner = page.getByRole("listitem").filter({ hasText: "Dinner" });
+  const done = dinner.getByRole("button", { name: "Mark as done" });
+  const confirm = page.getByRole("alertdialog").getByRole("button", { name: "Mark as done" });
+  await done.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(done).toBeDisabled();
+  await expect(done).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirm).toHaveCount(0);
+  await expect.poll(() => api.calls.filter(call => call.method === "DELETE").length).toBe(1);
+  api.hold = false;
+  api.release();
+  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong" })).toBeVisible();
+  await expect(done).toBeEnabled();
+  await expect(done).toBeFocused();
+  await expect(page.getByText("Could not remove reminder", { exact: true })).toBeVisible();
+  api.fail = 404;
+  await done.click();
+  await confirm.click();
+  await expect(page.getByRole("alert").filter({ hasText: "This reminder is no longer available." })).toBeVisible();
+  await expect(page.getByText("Reminder unavailable", { exact: true })).toBeVisible();
+  await expect(dinner).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Open reminders" })).toBeFocused();
+});
+
+test("reopening a cached reminder link waits offline and resumes fresh access before redirecting", async ({ page, context, servers, api }) => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const detailPath = "/split-reminders/" + id;
+  await page.goto(servers.absent + "friends/friendship");
+  await expect(page.locator("[data-reminder-inbox]")).toBeVisible();
+  await navigate(page, detailPath);
+  await expect(page).toHaveURL(/\/friends\/friendship\/reminders$/);
+  await expect(page.getByRole("listitem").filter({ hasText: "Dinner" })).toBeVisible();
+  // Successful detail links replace their history entry with the inbox.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/friends\/friendship$/);
+  api.holdDetail = true;
+  api.detailUnavailable = true;
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  await navigate(page, detailPath);
+  await expect(page.getByRole("status")).toHaveText("Loading reminder…");
+  await expect(page).toHaveURL(new RegExp(detailPath + "$"));
+  await expect(description(page)).toHaveCount(0);
+  await expect(page.getByText("Dinner", { exact: true })).toHaveCount(0);
+  expect(api.calls.filter(call => call.path.endsWith(id))).toHaveLength(1);
+  await context.setOffline(false);
+  await expect.poll(() => api.calls.filter(call => call.path.endsWith(id)).length).toBe(2);
+  await expect(page.getByRole("status")).toHaveText("Loading reminder…");
+  await expect(page).toHaveURL(new RegExp(detailPath + "$"));
+  await expect(description(page)).toHaveCount(0);
+  await expect(page.getByText("Dinner", { exact: true })).toHaveCount(0);
+  api.releaseDetail();
+  await expect(page.getByRole("alert")).toHaveText("This reminder is no longer available.");
+  await expect(page).toHaveURL(new RegExp(detailPath + "$"));
+  expect(api.calls.filter(call => call.path.endsWith(id)).map(call => call.method)).toEqual(["GET", "GET"]);
+});
+
 test("direct links, browser Back, friend isolation and reload clearing retain the right draft", async ({ page, servers, api }) => {
   await page.goto(servers.absent + "friends/friendship/reminders");
   await expect(page).toHaveURL(/\/friends\/friendship\/reminders$/);
@@ -120,10 +233,11 @@ test("direct links, browser Back, friend isolation and reload clearing retain th
 for (const replacement of ["newer", "same", "unchanged"] as const) {
   test(`an older send preserves a ${replacement} draft entry correctly`, async ({ page, servers, api }) => {
     api.fail = 0; api.hold = true;
+    await page.clock.setFixedTime(new Date("2026-07-03T20:00:00Z"));
     await page.goto(servers.absent + "friends/friendship/reminders");
     const submitted = `Submitted ${replacement}`;
     const expected = replacement === "newer" ? "Newer draft" : replacement === "same" ? submitted : "";
-    const expectedDate = replacement === "newer" ? "2026-07-07" : replacement === "same" ? "2026-07-06" : "";
+    const expectedDate = replacement === "newer" ? "2026-07-07" : replacement === "same" ? "2026-07-06" : await date(page).inputValue();
     await description(page).fill(submitted);
     await date(page).fill("2026-07-06");
     const beforeSend = gets(api).length;
@@ -345,7 +459,7 @@ test("registration leaves the chat draft alone; explicit linking starts a blank 
   await expect(page.getByRole("link", { name: "Ask to split a meal", exact: true })).toHaveCount(0);
   await open(page);
   await expect(description(page)).toHaveValue("");
-  await expect(date(page)).toHaveValue("");
+  await expect(date(page)).not.toHaveValue("");
   await expect(page.getByRole("region", { name: "Message preview" })).toHaveCount(0);
   expect(posts(api)).toEqual([]);
   api.fail = 409;
@@ -353,7 +467,7 @@ test("registration leaves the chat draft alone; explicit linking starts a blank 
   await enter(page);
   await expect(page.getByRole("alert")).toHaveText("This meal already has an open reminder.");
   expect(posts(api)).toHaveLength(1);
-  expect(reminderBody.parse(posts(api)[0].body)).toEqual({ description: "Explicit in-app lunch", mealDate: null });
+  expect(reminderBody.parse(posts(api)[0].body)).toEqual({ description: "Explicit in-app lunch", mealDate: expect.any(String) });
   expect(posts(api)[0].path).toBe("/api/v1/friendships/friendship/split-reminders");
   expect(api.calls.filter(call => call.method !== "GET").map(call => call.path)).toEqual(["/api/v1/profile/associate", "/api/v1/friendships/friendship/split-reminders"]);
 });
@@ -388,5 +502,5 @@ test("invalid descriptions do not send; valid trimmed descriptions can retry", a
   await description(page).fill("  Lunch   with friends  ");
   await enter(page);
   await expect.poll(() => posts(api).length).toBe(1);
-  expect(reminderBody.parse(posts(api)[0].body)).toEqual({ description: "Lunch with friends", mealDate: null });
+  expect(reminderBody.parse(posts(api)[0].body)).toEqual({ description: "Lunch with friends", mealDate: expect.any(String) });
 });

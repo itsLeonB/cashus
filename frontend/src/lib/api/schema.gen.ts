@@ -1058,7 +1058,8 @@ export interface paths {
         get: operations["get-split-reminder"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Mark a split reminder as done for both friends */
+        delete: operations["delete-split-reminder"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1697,7 +1698,8 @@ export interface components {
         };
         SendSplitReminderRequest: {
             description: string;
-            mealDate?: string | null;
+            /** Format: date-time */
+            mealDate: string;
         };
         SimpleProfile: {
             avatar: string;
@@ -1707,19 +1709,14 @@ export interface components {
         };
         SplitReminderResponse: {
             /** Format: date-time */
-            closedAt: string | null;
-            /** Format: date-time */
             createdAt: string;
             description: string;
-            expenseId: string | null;
             friendshipId: string;
             id: string;
             /** Format: date-time */
             mealDate: string | null;
             recipientProfileId: string;
             senderProfileId: string;
-            /** @enum {string} */
-            status: "OPEN" | "CANCELLED" | "DECLINED" | "COMPLETED" | "FRIENDSHIP_CLOSED";
             /** Format: date-time */
             updatedAt: string;
         };
@@ -4498,6 +4495,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EnvelopeSplitReminderResponse"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-split-reminder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminderID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

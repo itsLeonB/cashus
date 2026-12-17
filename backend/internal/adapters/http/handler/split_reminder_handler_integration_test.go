@@ -47,16 +47,22 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	schema := "sr_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	require.NoError(t, db.Exec("CREATE SCHEMA "+schema).Error)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
+	t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.WithContext(t.Context()).Exec("CREATE SCHEMA "+schema).Error)
+	schemaDB := db
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		assert.NoError(t, schemaDB.WithContext(ctx).Exec("DROP SCHEMA "+schema+" CASCADE").Error)
+	})
 	db, err = gorm.Open(postgres.Open(dsn+" search_path="+schema), &gorm.Config{})
 	require.NoError(t, err)
-	sqlDB, err = db.DB()
+	scopedSQLDB, err := db.DB()
 	require.NoError(t, err)
-	t.Cleanup(func() { db.Exec("DROP SCHEMA " + schema + " CASCADE"); _ = sqlDB.Close() })
-	migrations, err := migrate.Setup(sqlDB, 5*time.Second)
+	t.Cleanup(func() { assert.NoError(t, scopedSQLDB.Close()) })
+	migrations, err := migrate.Setup(scopedSQLDB, 5*time.Second)
 	require.NoError(t, err)
 	_, _, err = migrations.Run(t.Context())
 	require.NoError(t, err)
@@ -64,14 +70,14 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	const recipient = "22222222-2222-4222-8222-222222222222"
 	const anonProfile = "33333333-3333-4333-8333-333333333333"
 	outsider, friendship := uuid.NewString(), uuid.NewString()
-	require.NoError(t, db.Exec(`INSERT INTO users(id, email, password) VALUES (?, 'a@example.org', 'test'), (?, 'b@example.org', 'test')`, actor, recipient).Error)
-	require.NoError(t, db.Exec(`INSERT INTO user_profiles(id, user_id, name) VALUES (?, ?, 'A'), (?, ?, 'B'), (?, NULL, 'Guest')`, actor, actor, recipient, recipient, anonProfile).Error)
-	require.NoError(t, db.Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'REAL')", friendship, actor, recipient).Error)
-	require.NoError(t, db.Exec(`INSERT INTO group_expenses(creator_profile_id, description, status, total_amount)
+	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO users(id, email, password) VALUES (?, 'a@example.org', 'test'), (?, 'b@example.org', 'test')`, actor, recipient).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO user_profiles(id, user_id, name) VALUES (?, ?, 'A'), (?, ?, 'B'), (?, NULL, 'Guest')`, actor, actor, recipient, recipient, anonProfile).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'REAL')", friendship, actor, recipient).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO group_expenses(creator_profile_id, description, status, total_amount)
 		VALUES (?, 'Breakfast', 'DRAFT', 12), (?, 'Lunch', 'CONFIRMED', 30)`, actor, actor).Error)
-	require.NoError(t, db.Exec(`INSERT INTO debt_transactions(lender_profile_id, borrower_profile_id, amount, transfer_method_id, transaction_date)
+	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO debt_transactions(lender_profile_id, borrower_profile_id, amount, transfer_method_id, transaction_date)
 		SELECT ?, ?, 15, id, '2026-01-01' FROM transfer_methods WHERE name = 'cash'`, actor, recipient).Error)
-	require.NoError(t, db.Exec(`INSERT INTO friendship_balances(friendship_id, currency, net_balance) VALUES (?, 'IDR', 15)`, friendship).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO friendship_balances(friendship_id, currency, net_balance) VALUES (?, 'IDR', 15)`, friendship).Error)
 	router := reminderFinanceRouter(db)
 	path := "/api/v1/friendships/" + friendship + "/split-reminders"
 	t.Run("sending and marking done leave finances unchanged", func(t *testing.T) {
@@ -110,7 +116,7 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 
 	t.Run("only outstanding legacy reminders remain available", func(t *testing.T) {
 		legacy, terminal := uuid.NewString(), uuid.NewString()
-		require.NoError(t, db.Exec(`INSERT INTO split_reminders(id, friendship_id, sender_profile_id, recipient_profile_id, description, status)
+		require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO split_reminders(id, friendship_id, sender_profile_id, recipient_profile_id, description, status)
 			VALUES (?, ?, ?, ?, 'undated', 'OPEN'), (?, ?, ?, ?, 'past', 'COMPLETED')`,
 			legacy, friendship, actor, recipient, terminal, friendship, actor, recipient).Error)
 		legacyPath := "/api/v1/split-reminders/" + legacy
@@ -141,7 +147,7 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		const newest = "00000000-0000-4000-8000-000000000001"
 		const olderLowID = "00000000-0000-4000-8000-000000000002"
 		const olderHighID = "00000000-0000-4000-8000-000000000003"
-		require.NoError(t, db.Exec(`INSERT INTO split_reminders(id, friendship_id, sender_profile_id, recipient_profile_id, description, status, created_at)
+		require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO split_reminders(id, friendship_id, sender_profile_id, recipient_profile_id, description, status, created_at)
 			VALUES (?, ?, ?, ?, 'newest', 'OPEN', '2026-01-02T00:00:00Z'),
 			       (?, ?, ?, ?, 'older low ID', 'OPEN', '2026-01-01T00:00:00Z'),
 			       (?, ?, ?, ?, 'older high ID', 'OPEN', '2026-01-01T00:00:00Z')`,
@@ -163,8 +169,13 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		}
 	})
 
-	for _, invalid := range []string{`{"description":"meal"}`, `{"description":"meal","mealDate":null}`} {
-		assert.Equal(t, 422, reminderRequest(router, "POST", path, invalid, actor).Code)
+	for _, tc := range []struct{ name, body string }{
+		{"missing meal date", `{"description":"meal"}`},
+		{"null meal date", `{"description":"meal","mealDate":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, 422, reminderRequest(router, "POST", path, tc.body, actor).Code)
+		})
 	}
 	send := reminderRequest(router, "POST", path, `{"description":"  Shared\t meal  ","mealDate":"2026-01-01T00:00:00Z"}`, actor)
 	require.Equal(t, 201, send.Code, send.Body.String())
@@ -217,9 +228,9 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	assert.Equal(t, 1, created)
 	// Anonymous merges must retain the real friendship reminder.
 	mergeFriendship := uuid.NewString()
-	require.NoError(t, db.Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", mergeFriendship, actor, anonProfile).Error)
-	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		return adapters.NewFriendshipRepository(tx).RepointFriendships(context.Background(), uuid.MustParse(anonProfile), uuid.MustParse(recipient))
+	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", mergeFriendship, actor, anonProfile).Error)
+	require.NoError(t, db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		return adapters.NewFriendshipRepository(tx).RepointFriendships(t.Context(), uuid.MustParse(anonProfile), uuid.MustParse(recipient))
 	}))
 	assert.Equal(t, 200, reminderRequest(router, "GET", retrieve, "", actor).Code)
 	assert.Equal(t, 409, reminderRequest(router, "POST", path, `{"description":"Shared meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
@@ -250,19 +261,19 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	assert.ElementsMatch(t, []int{204, 404}, []int{<-results, <-results})
 	assert.Equal(t, 404, reminderRequest(router, "GET", datedPath, "", actor).Code)
 	anonID := uuid.NewString()
-	require.NoError(t, db.Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", anonID, actor, anonProfile).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", anonID, actor, anonProfile).Error)
 	anonPath := "/api/v1/friendships/" + anonID + "/split-reminders"
 	assert.Equal(t, 409, reminderRequest(router, "POST", anonPath, `{"description":"meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
 	assert.Equal(t, 404, reminderRequest(router, "POST", anonPath, `{"description":"meal","mealDate":"2026-01-01T00:00:00Z"}`, outsider).Code)
-	require.NoError(t, db.Exec("UPDATE friendships SET type='ANON' WHERE id=?", friendship).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec("UPDATE friendships SET type='ANON' WHERE id=?", friendship).Error)
 	assert.Equal(t, 404, reminderRequest(router, "GET", path, "", recipient).Code)
 	assert.Equal(t, 404, reminderRequest(router, "GET", retrieve, "", actor).Code)
 	assert.Equal(t, 404, reminderRequest(router, "DELETE", retrieve, "", actor).Code)
-	require.NoError(t, db.Exec("DELETE FROM friendships WHERE id=?", friendship).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec("DELETE FROM friendships WHERE id=?", friendship).Error)
 	assert.Equal(t, 404, reminderRequest(router, "DELETE", retrieve, "", recipient).Code)
 	assert.Equal(t, 404, reminderRequest(router, "GET", retrieve, "", actor).Code)
 	assert.Equal(t, 404, reminderRequest(router, "POST", path, `{"description":"Shared meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
 	// Recreating a pair must not restore access to the old friendship ID.
-	require.NoError(t, db.Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'REAL')", uuid.NewString(), actor, recipient).Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'REAL')", uuid.NewString(), actor, recipient).Error)
 	assert.Equal(t, 404, reminderRequest(router, "GET", retrieve, "", actor).Code)
 }

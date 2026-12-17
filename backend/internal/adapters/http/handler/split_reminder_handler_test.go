@@ -38,20 +38,22 @@ func reminderRequest(router *gin.Engine, method, path, body, actor string) *http
 }
 func TestSendSplitReminderRejectsInvalidInput(t *testing.T) {
 	router := reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(nil)})
-	for _, body := range []string{
-		`{"description":"meal"}`,
-		`{"description":"meal","mealDate":null}`,
-		`{"description":"\t\u2003","mealDate":"2026-01-01T00:00:00Z"}`,
-		`{"description":"` + strings.Repeat("🍜", 201) + `","mealDate":"2026-01-01T00:00:00Z"}`,
-		`{"description":"meal","mealDate":"2025-02-30T00:00:00Z"}`,
-		`{"description":"meal","mealDate":"0000-01-01T00:00:00Z"}`,
-		`{"description":"meal","mealDate":"2026-01-01"}`,
-		`{"description":"meal","mealDate":"2026-01-01T00:00:00"}`,
-		`{"description":"meal","mealDate":"0001-01-01T00:00:00+01:00"}`,
-		`{"description":"meal","mealDate":"9999-12-31T23:59:59-01:00"}`,
+	for _, tc := range []struct{ name, body string }{
+		{"missing meal date", `{"description":"meal"}`},
+		{"null meal date", `{"description":"meal","mealDate":null}`},
+		{"blank description", `{"description":"\t\u2003","mealDate":"2026-01-01T00:00:00Z"}`},
+		{"description too long", `{"description":"` + strings.Repeat("🍜", 201) + `","mealDate":"2026-01-01T00:00:00Z"}`},
+		{"invalid calendar date", `{"description":"meal","mealDate":"2025-02-30T00:00:00Z"}`},
+		{"year zero", `{"description":"meal","mealDate":"0000-01-01T00:00:00Z"}`},
+		{"date without time", `{"description":"meal","mealDate":"2026-01-01"}`},
+		{"missing timezone", `{"description":"meal","mealDate":"2026-01-01T00:00:00"}`},
+		{"UTC year below minimum", `{"description":"meal","mealDate":"0001-01-01T00:00:00+01:00"}`},
+		{"UTC year above maximum", `{"description":"meal","mealDate":"9999-12-31T23:59:59-01:00"}`},
 	} {
-		response := reminderRequest(router, "POST", "/api/v1/friendships/11111111-1111-1111-1111-111111111111/split-reminders", body, uuid.NewString())
-		assert.Equal(t, 422, response.Code, response.Body.String())
+		t.Run(tc.name, func(t *testing.T) {
+			response := reminderRequest(router, "POST", "/api/v1/friendships/11111111-1111-1111-1111-111111111111/split-reminders", tc.body, uuid.NewString())
+			assert.Equal(t, 422, response.Code, response.Body.String())
+		})
 	}
 }
 

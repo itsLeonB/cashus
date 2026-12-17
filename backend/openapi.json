@@ -4998,7 +4998,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Send a split reminder",
+        "summary": "Save a split reminder",
         "tags": [
           "split-reminders"
         ]
@@ -6592,7 +6592,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Mark a split reminder as done for both friends",
+        "summary": "Permanently delete a split reminder",
         "tags": [
           "split-reminders"
         ]

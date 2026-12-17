@@ -406,13 +406,6 @@
     "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
   },
   {
-    "file": "internal/adapters/repository/friendship_repository.go",
-    "line": 191,
-    "column": 10,
-    "rule": "error-context",
-    "source": "ungerr.Wrap(err, appconstant.ErrDataSelect)"
-  },
-  {
     "file": "internal/adapters/repository/friendship_request_repository.go",
     "line": 39,
     "column": 10,

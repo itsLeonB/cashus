@@ -186,9 +186,16 @@ func (fr *friendshipRepositoryGorm) RepointFriendships(ctx context.Context, anon
 		return err
 	}
 
+	// Saves lock the same friendship rows; lock both graphs before moving reminders.
+	var locked []users.Friendship
+	if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("profile_id1 IN ? OR profile_id2 IN ?", []uuid.UUID{anonProfileID, realProfileID}, []uuid.UUID{anonProfileID, realProfileID}).
+		Order("id").Find(&locked).Error; err != nil {
+		return ungerr.Wrap(err, "read friendships for profile merge")
+	}
 	var friendships []users.Friendship
 	if err := db.Where("profile_id1 = ? OR profile_id2 = ?", anonProfileID, anonProfileID).Find(&friendships).Error; err != nil {
-		return ungerr.Wrap(err, appconstant.ErrDataSelect)
+		return ungerr.Wrap(err, "read anonymous friendships")
 	}
 
 	for _, f := range friendships {
@@ -225,22 +232,28 @@ func (fr *friendshipRepositoryGorm) RepointFriendships(ctx context.Context, anon
 			return err
 		}
 
+		if existing.IsZero() {
+			id1, id2 := counterpartyID, realProfileID
+			if ezutil.CompareUUID(id2, id1) < 0 {
+				id1, id2 = id2, id1
+			}
+			existing, err = fr.Insert(ctx, users.Friendship{ProfileID1: id1, ProfileID2: id2, Type: users.Real})
+			if err != nil {
+				return err
+			}
+		}
+
+		// Linking is not creation: retain matching meals and their original timestamps.
+		if err := db.Model(&reminderRow{}).Where("friendship_id = ? AND status = 'OPEN'", f.ID).
+			UpdateColumns(map[string]any{
+				"friendship_id":        existing.ID,
+				"sender_profile_id":    gorm.Expr("CASE WHEN sender_profile_id = ? THEN ? ELSE sender_profile_id END", anonProfileID, realProfileID),
+				"recipient_profile_id": gorm.Expr("CASE WHEN recipient_profile_id = ? THEN ? ELSE recipient_profile_id END", anonProfileID, realProfileID),
+			}).Error; err != nil {
+			return ungerr.Wrap(err, "repoint private split reminders")
+		}
 		if err := db.Delete(&f).Error; err != nil {
 			return ungerr.Wrap(err, "error deleting anonymous friendship row")
-		}
-
-		if !existing.IsZero() {
-			continue
-		}
-
-		id1, id2 := counterpartyID, realProfileID
-		if ezutil.CompareUUID(id2, id1) < 0 {
-			id1, id2 = id2, id1
-		}
-
-		newFriendship := users.Friendship{ProfileID1: id1, ProfileID2: id2, Type: users.Real}
-		if _, err := fr.Insert(ctx, newFriendship); err != nil {
-			return err
 		}
 	}
 

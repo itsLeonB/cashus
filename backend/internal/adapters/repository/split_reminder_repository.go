@@ -36,6 +36,21 @@ func accessibleFriendship(db *gorm.DB, actor, id uuid.UUID) (users.Friendship, e
 	if err != nil {
 		return f, ungerr.Wrap(err, "read friendship")
 	}
+	if f.Type == users.Anonymous {
+		var profiles int64
+		err := db.Model(&users.UserProfile{}).
+			Where("id = ? AND user_id IS NOT NULL", actor).
+			Where("EXISTS (SELECT 1 FROM user_profiles WHERE id IN (?, ?) AND id <> ? AND user_id IS NULL)", f.ProfileID1, f.ProfileID2, actor).
+			Count(&profiles).Error
+		if err != nil {
+			return f, ungerr.Wrap(err, "check private friendship owner")
+		}
+		if profiles != 1 {
+			return f, ungerr.NotFoundError("friendship not found")
+		}
+	} else if f.Type != users.Real {
+		return f, ungerr.NotFoundError("friendship not found")
+	}
 	return f, nil
 }
 
@@ -45,9 +60,6 @@ func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uu
 		f, err := accessibleFriendship(tx, actor, friendship)
 		if err != nil {
 			return err
-		}
-		if f.Type != users.Real {
-			return ungerr.ConflictError("split reminders require a real friendship")
 		}
 		recipient := f.ProfileID1
 		if recipient == actor {
@@ -84,12 +96,8 @@ func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uu
 func (r *splitReminderRepository) List(ctx context.Context, actor, friendship uuid.UUID) ([]dto.SplitReminderResponse, error) {
 	result := []dto.SplitReminderResponse{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		f, err := accessibleFriendship(tx, actor, friendship)
-		if err != nil {
+		if _, err := accessibleFriendship(tx, actor, friendship); err != nil {
 			return err
-		}
-		if f.Type != users.Real {
-			return ungerr.NotFoundError("friendship not found")
 		}
 		var rows []reminderRow
 		if err := outstanding(tx, actor).Where("friendship_id = ?", friendship).Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
@@ -110,7 +118,10 @@ func (r *splitReminderRepository) List(ctx context.Context, actor, friendship uu
 }
 func outstanding(db *gorm.DB, actor uuid.UUID) *gorm.DB {
 	friendship := db.Table("friendships").Select("1").
-		Where("id = split_reminders.friendship_id AND type = ?", users.Real).
+		Where("id = split_reminders.friendship_id").
+		Where(`type = ? OR (type = ? AND sender_profile_id = ?
+			AND EXISTS (SELECT 1 FROM user_profiles WHERE id = sender_profile_id AND user_id IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM user_profiles WHERE id = recipient_profile_id AND user_id IS NULL))`, users.Real, users.Anonymous, actor).
 		Where(`(profile_id1 = sender_profile_id AND profile_id2 = recipient_profile_id)
 			OR (profile_id1 = recipient_profile_id AND profile_id2 = sender_profile_id)`)
 	return db.Where("status = 'OPEN' AND (sender_profile_id = ? OR recipient_profile_id = ?)", actor, actor).

@@ -14,7 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/adapters/job/migrate"
-	adapters "github.com/itsLeonB/cashback/internal/adapters/repository"
 	"github.com/itsLeonB/cashback/internal/domain/service"
 	"github.com/itsLeonB/cashback/internal/domain/service/monetization"
 	"github.com/itsLeonB/cashback/internal/provider"
@@ -36,7 +35,22 @@ func reminderFinanceRouter(db *gorm.DB) *gin.Engine {
 	expenses := service.NewGroupExpenseService(friends, r.GroupExpense, r.Transactor, nil, r.OtherFee, r.ExpenseBill, nil, nil, nil, nil, profiles)
 	debts := service.NewDebtService(r.DebtTransaction, nil, friends, profiles, expenses, nil, r.Transactor, balances)
 	return reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(r.SplitReminder)},
-		newGroupExpenseHandler(expenses).Routes(), NewDebtHandler(debts).Routes(), NewFriendshipHandler(friends, nil, balances).Routes())
+		newGroupExpenseHandler(expenses).Routes(), NewDebtHandler(debts).Routes(), NewFriendshipHandler(friends, nil, balances).Routes(), NewProfileHandler(profiles).Routes())
+}
+
+func reminderFinancialState(t *testing.T, router *gin.Engine, actor string) map[string]string {
+	t.Helper()
+	state := map[string]string{}
+	for _, resource := range []string{"group-expenses", "debts", "friendships"} {
+		resp := reminderRequest(router, "GET", "/api/v1/"+resource, "", actor)
+		require.Equal(t, 200, resp.Code, resp.Body.String())
+		var envelope struct {
+			Data json.RawMessage `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &envelope))
+		state[resource] = string(envelope.Data)
+	}
+	return state
 }
 
 func TestSplitRemindersHTTPPostgres(t *testing.T) {
@@ -66,6 +80,8 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = migrations.Run(t.Context())
 	require.NoError(t, err)
+	t.Run("concurrent linking", func(t *testing.T) { testReminderConcurrentLinking(t, db) })
+	t.Run("slug linking", func(t *testing.T) { testReminderSlugLinking(t, db) })
 	const actor = "11111111-1111-4111-8111-111111111111"
 	const recipient = "22222222-2222-4222-8222-222222222222"
 	const anonProfile = "33333333-3333-4333-8333-333333333333"
@@ -80,21 +96,44 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO friendship_balances(friendship_id, currency, net_balance) VALUES (?, 'IDR', 15)`, friendship).Error)
 	router := reminderFinanceRouter(db)
 	path := "/api/v1/friendships/" + friendship + "/split-reminders"
-	t.Run("sending and marking done leave finances unchanged", func(t *testing.T) {
-		financialState := func() map[string]string {
-			t.Helper()
-			state := map[string]string{}
-			for _, resource := range []string{"group-expenses", "debts", "friendships"} {
-				resp := reminderRequest(router, "GET", "/api/v1/"+resource, "", actor)
-				require.Equal(t, 200, resp.Code, resp.Body.String())
-				var envelope struct {
-					Data json.RawMessage `json:"data"`
-				}
-				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &envelope))
-				state[resource] = string(envelope.Data)
-			}
-			return state
+	t.Run("anonymous meals persist privately until permanently removed", func(t *testing.T) {
+		privateFriendship := uuid.NewString()
+		require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", privateFriendship, actor, anonProfile).Error)
+		privatePath := "/api/v1/friendships/" + privateFriendship + "/split-reminders"
+		before := reminderFinancialState(t, router, actor)
+		const body = `{"description":"  Private\u2003meal  ","mealDate":"2026-01-01T02:00:00+02:00"}`
+		created := reminderRequest(router, "POST", privatePath, body, actor)
+		require.Equal(t, 201, created.Code, created.Body.String())
+		var sent struct {
+			Data map[string]any `json:"data"`
 		}
+		require.NoError(t, json.Unmarshal(created.Body.Bytes(), &sent))
+		assert.Equal(t, actor, sent.Data["senderProfileId"])
+		assert.Equal(t, anonProfile, sent.Data["recipientProfileId"])
+		assert.Equal(t, "Private meal", sent.Data["description"])
+		assert.Equal(t, "2026-01-01T00:00:00Z", sent.Data["mealDate"])
+		id := sent.Data["id"].(string)
+		itemPath := "/api/v1/split-reminders/" + id
+		assert.Equal(t, before, reminderFinancialState(t, router, actor))
+		reloaded := reminderFinanceRouter(db)
+		assert.Equal(t, 200, reminderRequest(reloaded, "GET", itemPath, "", actor).Code)
+		assert.Contains(t, reminderRequest(reloaded, "GET", privatePath, "", actor).Body.String(), id)
+		assert.Equal(t, 409, reminderRequest(reloaded, "POST", privatePath, body, actor).Code)
+		for _, other := range []string{recipient, outsider, anonProfile} {
+			for _, method := range []string{"GET", "DELETE"} {
+				assert.Equal(t, 404, reminderRequest(reloaded, method, itemPath, "", other).Code)
+			}
+			assert.Equal(t, 404, reminderRequest(reloaded, "GET", privatePath, "", other).Code)
+			assert.Equal(t, 404, reminderRequest(reloaded, "POST", privatePath, body, other).Code)
+		}
+		assert.Equal(t, 204, reminderRequest(reloaded, "DELETE", itemPath, "", actor).Code)
+		assert.Equal(t, 404, reminderRequest(reloaded, "DELETE", itemPath, "", actor).Code)
+		assert.Equal(t, 404, reminderRequest(reloaded, "GET", itemPath, "", actor).Code)
+		assert.Equal(t, before, reminderFinancialState(t, reloaded, actor))
+		require.NoError(t, db.WithContext(t.Context()).Exec("DELETE FROM friendships WHERE id=?", privateFriendship).Error)
+	})
+	t.Run("sending and marking done leave finances unchanged", func(t *testing.T) {
+		financialState := func() map[string]string { return reminderFinancialState(t, router, actor) }
 		before := financialState()
 		require.Contains(t, before["group-expenses"], `"status":"DRAFT"`)
 		require.Contains(t, before["group-expenses"], `"status":"CONFIRMED"`)
@@ -226,12 +265,44 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, created)
-	// Anonymous merges must retain the real friendship reminder.
+	// A matching private reminder must survive linking without creation checks.
 	mergeFriendship := uuid.NewString()
 	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", mergeFriendship, actor, anonProfile).Error)
-	require.NoError(t, db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		return adapters.NewFriendshipRepository(tx).RepointFriendships(t.Context(), uuid.MustParse(anonProfile), uuid.MustParse(recipient))
-	}))
+	mergePath := "/api/v1/friendships/" + mergeFriendship + "/split-reminders"
+	private := reminderRequest(router, "POST", mergePath, `{"description":"Shared meal","mealDate":"2026-01-01T00:00:00Z"}`, actor)
+	require.Equal(t, 201, private.Code, private.Body.String())
+	var privateEnvelope struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(private.Body.Bytes(), &privateEnvelope))
+	privateID := privateEnvelope.Data["id"].(string)
+	privateItem := "/api/v1/split-reminders/" + privateID
+	mergeBody := `{"realProfileId":"` + recipient + `","anonProfileId":"` + anonProfile + `"}`
+	// Force the final profile deletion to fail, after reminder transfer.
+	require.NoError(t, db.WithContext(t.Context()).Exec("CREATE TABLE merge_blocker(profile_id uuid REFERENCES user_profiles(id))").Error)
+	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO merge_blocker VALUES (?)", anonProfile).Error)
+	failed := reminderRequest(router, "POST", "/api/v1/profile/associate", mergeBody, actor)
+	require.Equal(t, 500, failed.Code, failed.Body.String())
+	assert.Equal(t, 200, reminderRequest(router, "GET", privateItem, "", actor).Code)
+	assert.Equal(t, 404, reminderRequest(router, "GET", privateItem, "", recipient).Code)
+	assert.Contains(t, reminderRequest(router, "GET", mergePath, "", actor).Body.String(), privateID)
+	require.NoError(t, db.WithContext(t.Context()).Exec("DROP TABLE merge_blocker").Error)
+	merged := reminderRequest(router, "POST", "/api/v1/profile/associate", mergeBody, actor)
+	require.Equal(t, 204, merged.Code, merged.Body.String())
+	privateEnvelope.Data["friendshipId"] = friendship
+	privateEnvelope.Data["recipientProfileId"] = recipient
+	for _, participant := range []string{actor, recipient} {
+		response := reminderRequest(router, "GET", privateItem, "", participant)
+		require.Equal(t, 200, response.Code, response.Body.String())
+		var transferred struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &transferred))
+		assert.Equal(t, privateEnvelope.Data, transferred.Data)
+		assert.Contains(t, reminderRequest(router, "GET", path, "", participant).Body.String(), privateID)
+	}
+	assert.Equal(t, 404, reminderRequest(router, "GET", mergePath, "", actor).Code)
+	assert.Equal(t, 204, reminderRequest(router, "DELETE", privateItem, "", recipient).Code)
 	assert.Equal(t, 200, reminderRequest(router, "GET", retrieve, "", actor).Code)
 	assert.Equal(t, 409, reminderRequest(router, "POST", path, `{"description":"Shared meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
 	dated := reminderRequest(router, "POST", path, `{"description":"Shared meal","mealDate":"2026-01-01T02:00:00.123456789+02:00"}`, actor)
@@ -260,10 +331,11 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []int{204, 404}, []int{<-results, <-results})
 	assert.Equal(t, 404, reminderRequest(router, "GET", datedPath, "", actor).Code)
+	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO user_profiles(id, name) VALUES (?, 'Guest')", anonProfile).Error)
 	anonID := uuid.NewString()
 	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", anonID, actor, anonProfile).Error)
 	anonPath := "/api/v1/friendships/" + anonID + "/split-reminders"
-	assert.Equal(t, 409, reminderRequest(router, "POST", anonPath, `{"description":"meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
+	assert.Equal(t, 201, reminderRequest(router, "POST", anonPath, `{"description":"meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
 	assert.Equal(t, 404, reminderRequest(router, "POST", anonPath, `{"description":"meal","mealDate":"2026-01-01T00:00:00Z"}`, outsider).Code)
 	require.NoError(t, db.WithContext(t.Context()).Exec("UPDATE friendships SET type='ANON' WHERE id=?", friendship).Error)
 	assert.Equal(t, 404, reminderRequest(router, "GET", path, "", recipient).Code)

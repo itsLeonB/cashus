@@ -11,7 +11,7 @@ Use `/api/v1` and the existing response envelopes and error bodies. All routes r
 | `POST /friendships/{friendshipID}/split-reminders` | `{description, mealDate}` | 201 `Reminder` |
 | `GET /friendships/{friendshipID}/split-reminders` | None | 200 `Reminder[]`, newest first by creation time, then descending ID; `[]` if empty |
 | `GET /split-reminders/{reminderID}` | None | 200 `Reminder` |
-| `DELETE /split-reminders/{reminderID}` | None | 204, no body |
+| `DELETE /split-reminders/{reminderID}?friendshipId={expectedFriendshipID}` | None | 204, no body |
 
 `Reminder` contains only `id`, `friendshipId`, `senderProfileId`, `recipientProfileId`, `description`, `mealDate`, `createdAt` and `updatedAt`. IDs are UUIDs. The recipient is the friend who paid. The server derives both participants from the signed-in user and friendship.
 
@@ -27,6 +27,8 @@ Use `/api/v1` and the existing response envelopes and error bodies. All routes r
 ## Mark as done
 
 For shared reminders, confirm with: “This removes the reminder for both of you. You can’t undo this.” For private reminders, explain that removal is permanent and affects only the owner. Cancel leaves the record unchanged. Confirm permanently deletes it. A repeated or concurrent losing delete returns 404. Stale links show an unavailable state.
+
+The client sends the confirmation's friendship ID in the `friendshipId` query parameter. DELETE must atomically match both the reminder ID and expected friendship ID. If linking moved the reminder, return 404 without deleting it. Reload current access and require a new confirmation before removal. The parameter is an optional UUID for older registered-only clients; omitting it retains their existing behavior. An invalid supplied UUID returns 422.
 
 ## Sharing and linking
 

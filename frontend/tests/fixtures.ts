@@ -25,6 +25,7 @@ export type MockApi = {
   longNames: boolean;
   registered: boolean;
   linked: boolean;
+  associateFailure: boolean;
 };
 
 type Servers = Record<"absent" | "empty" | "configured", string>;
@@ -68,10 +69,11 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
     const api: MockApi = {
       viewer: "me", loginFailure: false, calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
       name: "Test Friend", balances: { IDR: { netBalance: "1000000" } }, longNames: false,
-      registered: false, linked: false, holdDetail: false, detailUnavailable: false, releaseDetail: () => {},
+      registered: false, linked: false, associateFailure: false, holdDetail: false, detailUnavailable: false, releaseDetail: () => {},
     };
     const unexpected: string[] = [];
     const meal = { friendshipId: "friendship", mealDate: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
+    let nextReminder = 0;
     const reminders: SplitReminder[] = [
       { ...meal, id: "a", senderProfileId: "friend", recipientProfileId: "me", description: "Dinner" },
       { ...meal, id: "b", senderProfileId: "me", recipientProfileId: "friend", description: "Lunch" },
@@ -112,7 +114,7 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
         (api.linked && /^\/api\/v1\/friendships\/anonymous(?:\/split-reminders)?$/.test(pathname))) && ["GET", "POST"].includes(method)) {
         await route.fulfill({ status: 404, json: { detail: "Friendship not found" } }); return;
       }
-      if (/^\/api\/v1\/friendships\/(friendship|second)\/split-reminders$/.test(pathname)) {
+      if (/^\/api\/v1\/friendships\/(friendship|second|anonymous)\/split-reminders$/.test(pathname)) {
         if (method === "GET") {
           await json(reminders.filter(item => item.friendshipId === pathname.split("/")[4])); return;
         }
@@ -123,12 +125,13 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
           if (api.fail) {
             await route.fulfill({ status: api.fail, json: { detail: api.fail === 409 ? "This meal already has an open reminder." : "Lost response" } }); return;
           }
-          const sent = { ...meal, ...data, friendshipId: pathname.split("/")[4], id: "sent", senderProfileId: api.viewer, recipientProfileId: api.viewer === "me" ? "friend" : "me" };
+          const friendshipId = pathname.split("/")[4];
+          const sent = { ...meal, ...data, friendshipId, id: ++nextReminder === 1 ? "sent" : `sent-${nextReminder}`, senderProfileId: api.viewer, recipientProfileId: friendshipId === "anonymous" ? "anonymous-friend" : api.viewer === "me" ? "friend" : "me" };
           reminders.unshift(sent);
           await json(sent, 201); return;
         }
       }
-      if (method === "DELETE" && /^\/api\/v1\/split-reminders\/(a|b|sent)$/.test(pathname)) {
+      if (method === "DELETE" && /^\/api\/v1\/split-reminders\/(a|b|sent(?:-\d+)?)$/.test(pathname)) {
         if (api.hold) await new Promise<void>(resolve => { api.release = resolve; });
         if (api.fail === 500) { await route.fulfill({ status: 500, json: { detail: "Server error" } }); return; }
         const index = reminders.findIndex(item => pathname.endsWith(`/${item.id}`));
@@ -143,7 +146,16 @@ export const test = base.extend<{ api: MockApi; authState: "present" | "anonymou
       if (pathname === "/api/v1/profile/associate" && method === "POST") {
         expect(body).toEqual({ realProfileId: "friend", anonProfileId: "anonymous-friend" });
         expect(api.registered).toBe(true);
+        if (api.associateFailure) {
+          await route.fulfill({ status: 500, json: { detail: "Could not link profiles" } }); return;
+        }
         api.linked = true;
+        for (const reminder of reminders) {
+          if (reminder.friendshipId === "anonymous") {
+            reminder.friendshipId = "friendship";
+            reminder.recipientProfileId = "friend";
+          }
+        }
         await route.fulfill({ status: 204 }); return;
       }
       if (method === "GET") {

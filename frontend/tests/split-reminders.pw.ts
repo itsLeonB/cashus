@@ -233,6 +233,7 @@ test("direct links, browser Back, friend isolation and reload clearing retain th
 for (const replacement of ["newer", "same", "unchanged"] as const) {
   test(`an older send preserves a ${replacement} draft entry correctly`, async ({ page, servers, api }) => {
     api.fail = 0; api.hold = true;
+    await page.clock.setFixedTime(new Date("2026-07-03T20:00:00Z"));
     await page.goto(servers.absent + "friends/friendship/reminders");
     const submitted = `Submitted ${replacement}`;
     const expected = replacement === "newer" ? "Newer draft" : replacement === "same" ? submitted : "";

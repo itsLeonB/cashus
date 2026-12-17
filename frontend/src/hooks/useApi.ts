@@ -25,6 +25,8 @@ import { notificationApi } from "@/lib/api/notifications";
 import { planApi } from "@/lib/api/plan";
 import type { ApiError, SplitReminder } from "@/lib/api/types";
 import { splitRemindersApi, type SendSplitReminder } from "@/lib/api/split-reminders";
+import { toast } from "@/hooks/use-toast";
+import { getApiErrorMessage } from "@/lib/api/errors";
 
 export function useSplitReminders(friendshipId: string, enabled = true) {
   return useQuery({
@@ -58,6 +60,13 @@ export function useDeleteSplitReminder(friendshipId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: splitRemindersApi.remove,
+    onError: (error: ApiError) => {
+      toast({
+        title: error.status === 404 ? "Reminder unavailable" : "Could not remove reminder",
+        description: error.status === 404 ? "This reminder is no longer available." : getApiErrorMessage(error, "Try again."),
+        variant: "destructive",
+      });
+    },
     onSettled: (_, error: ApiError | null, id) => {
       if (error && error.status !== 404) return;
       queryClient.removeQueries({ queryKey: queryKeys.splitReminders.detail(id) });

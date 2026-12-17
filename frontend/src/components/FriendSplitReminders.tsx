@@ -18,7 +18,9 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
   const remove = useDeleteSplitReminder(friendshipId);
   const send = useSendSplitReminder(friendshipId);
   const title = useRef<HTMLHeadingElement>(null);
+  const openRemindersTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (page) title.current?.focus(); }, [page]);
+  useEffect(() => { if (remove.isSuccess) openRemindersTitle.current?.focus(); }, [remove.isSuccess]);
   const base = `/friends/${friendshipId}`;
   if (anonymous) return page ? <div className="flex flex-col gap-6">
     <Link to={base} className="text-muted-foreground hover:text-foreground">Back to friend</Link>
@@ -43,7 +45,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
     <p>Ask the friend who paid to record and split a shared expense. This does not create a debt.</p>
     <Card><CardContent className="space-y-4 pt-6">
       <SplitReminderForm key="in-app" draftKey={JSON.stringify([profileId, friendshipId])} onSend={async (data) => { await send.mutateAsync(data); }} />
-      <h2 className="font-semibold">Open reminders</h2>
+      <h2 ref={openRemindersTitle} tabIndex={-1} className="font-semibold">Open reminders</h2>
       {remove.isError && <p role="alert">{remove.error.status === 404
         ? "This reminder is no longer available."
         : getApiErrorMessage(remove.error, "Could not remove reminder. Try again.")}</p>}
@@ -58,7 +60,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
           {reminder.mealDate && <p>Meal date: <time dateTime={reminder.mealDate}>{new Date(reminder.mealDate).toLocaleDateString()}</time></p>}
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="outline" disabled={remove.isPending}>Mark as done</Button>
+              <Button variant="outline" aria-disabled={remove.isPending} onClick={(event) => { if (remove.isPending) event.preventDefault(); }}>Mark as done</Button>
             </AlertDialogTrigger>
             {remove.isPending && remove.variables === reminder.id && <p role="status">Removing reminder…</p>}
             <AlertDialogContent>

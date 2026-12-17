@@ -15,6 +15,9 @@ export type MockApi = {
   fail: number;
   hold: boolean;
   release: () => void;
+  holdDetail: boolean;
+  detailUnavailable: boolean;
+  releaseDetail: () => void;
   completed: number;
   name: string;
   balances: Record<string, { netBalance: string }>;
@@ -62,7 +65,7 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
     const api: MockApi = {
       viewer: "me", calls: [], fail: 500, hold: false, release: () => {}, completed: 0,
       name: "Test Friend", balances: { IDR: { netBalance: "1000000" } }, longNames: false,
-      registered: false, linked: false,
+      registered: false, linked: false, holdDetail: false, detailUnavailable: false, releaseDetail: () => {},
     };
     const unexpected: string[] = [];
     const meal = { friendshipId: "friendship", mealDate: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
@@ -129,7 +132,12 @@ export const test = base.extend<{ api: MockApi }, { servers: Servers }>({
       }
       if (method === "GET") {
         if (pathname === "/api/v1/split-reminders/11111111-1111-4111-8111-111111111111") {
-          await route.fulfill({ status: 404, json: { detail: "Reminder not found" } }); return;
+          if (api.holdDetail) await new Promise<void>(resolve => { api.releaseDetail = resolve; });
+          const reminder = reminders.find(item => item.id === "a");
+          if (api.detailUnavailable || !reminder) {
+            await route.fulfill({ status: 404, json: { detail: "Reminder not found" } }); return;
+          }
+          await json({ ...reminder, id: "11111111-1111-4111-8111-111111111111" }); return;
         }
         if (pathname === "/api/v1/profiles") {
           await json(api.registered ? [{ id: "friend", name: api.name, avatar: "" }] : []); return;

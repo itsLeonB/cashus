@@ -127,12 +127,15 @@ test("either friend can cancel or confirm with the keyboard and both see removal
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(dinner).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Open reminders" })).toBeFocused();
   await back(page);
   await expect(page.locator("[data-reminder-inbox]")).toHaveAccessibleName("Reminders, 0 received open");
   await open(page);
-  await lunch.getByRole("button", { name: "Mark as done" }).click();
-  await dialog.getByRole("button", { name: "Mark as done" }).click();
+  await lunch.getByRole("button", { name: "Mark as done" }).press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
   await expect(page.getByText("No open reminders.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open reminders" })).toBeFocused();
   expect(api.calls.filter(call => call.method === "DELETE").map(call => call.path)).toEqual(["/api/v1/split-reminders/a", "/api/v1/split-reminders/b"]);
   await page.reload();
   await expect(page.getByText("No open reminders.")).toBeVisible();
@@ -147,26 +150,51 @@ test("a pending removal prevents repeats, a failure allows retry and a stale rem
   const dinner = page.getByRole("listitem").filter({ hasText: "Dinner" });
   const done = dinner.getByRole("button", { name: "Mark as done" });
   const confirm = page.getByRole("alertdialog").getByRole("button", { name: "Mark as done" });
-  await done.click();
-  await confirm.click();
+  await done.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
   await expect(done).toBeDisabled();
+  await expect(done).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirm).toHaveCount(0);
   await expect.poll(() => api.calls.filter(call => call.method === "DELETE").length).toBe(1);
   api.hold = false;
   api.release();
   await expect(page.getByRole("alert").filter({ hasText: "Something went wrong" })).toBeVisible();
   await expect(done).toBeEnabled();
+  await expect(done).toBeFocused();
+  await expect(page.getByText("Could not remove reminder", { exact: true })).toBeVisible();
   api.fail = 404;
   await done.click();
   await confirm.click();
-  await expect(page.getByText("This reminder is no longer available.")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "This reminder is no longer available." })).toBeVisible();
+  await expect(page.getByText("Reminder unavailable", { exact: true })).toBeVisible();
   await expect(dinner).toHaveCount(0);
 });
 
-test("stale reminder links show an unavailable state instead of a cached meal", async ({ page, servers, api }) => {
+test("reopening a cached reminder link waits for fresh access before redirecting", async ({ page, servers, api }) => {
   const id = "11111111-1111-4111-8111-111111111111";
-  await page.goto(servers.absent + "split-reminders/" + id);
-  await expect(page.getByText("This reminder is no longer available.")).toBeVisible();
-  expect(api.calls.filter(call => call.path.endsWith(id)).map(call => call.method)).toEqual(["GET"]);
+  const detailPath = "/split-reminders/" + id;
+  await page.goto(servers.absent + "friends/friendship");
+  await expect(page.locator("[data-reminder-inbox]")).toBeVisible();
+  await navigate(page, detailPath);
+  await expect(page).toHaveURL(/\/friends\/friendship\/reminders$/);
+  await expect(page.getByRole("listitem").filter({ hasText: "Dinner" })).toBeVisible();
+  // Successful detail links replace their history entry with the inbox.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/friends\/friendship$/);
+  api.holdDetail = true;
+  api.detailUnavailable = true;
+  await navigate(page, detailPath);
+  await expect.poll(() => api.calls.filter(call => call.path.endsWith(id)).length).toBe(2);
+  await expect(page.getByRole("status")).toHaveText("Loading reminder…");
+  await expect(page).toHaveURL(new RegExp(detailPath + "$"));
+  await expect(description(page)).toHaveCount(0);
+  await expect(page.getByText("Dinner", { exact: true })).toHaveCount(0);
+  api.releaseDetail();
+  await expect(page.getByRole("alert")).toHaveText("This reminder is no longer available.");
+  await expect(page).toHaveURL(new RegExp(detailPath + "$"));
+  expect(api.calls.filter(call => call.path.endsWith(id)).map(call => call.method)).toEqual(["GET", "GET"]);
 });
 
 test("direct links, browser Back, friend isolation and reload clearing retain the right draft", async ({ page, servers, api }) => {

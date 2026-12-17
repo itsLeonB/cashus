@@ -6570,6 +6570,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "friendshipId",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

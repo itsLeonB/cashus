@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -38,7 +39,7 @@ func (m *reminderMailbox) Send(_ context.Context, message mail.MailMessage) erro
 	return nil
 }
 
-func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *reminderMailbox) {
+func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *gin.Engine, *reminderMailbox) {
 	t.Helper()
 	previous := config.Global
 	config.Global = &config.Config{
@@ -64,8 +65,9 @@ func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *reminderMai
 	protected := gin.New()
 	protected.Use(middleware.NewMiddlewareProvider(simple.NewLogger("reminder-test", false, 0)).NewErrorMiddleware())
 	api := humagin.New(protected, httpapi.NewConfig())
-	endpoint.RegisterAll(api, (&SplitReminderHandler{Repository: services.SplitReminder}).Routes(),
-		httpapi.Bridge(authgin.AuthMiddleware(services.AuthKit, transport, authkit.RequireAuth)))
+	authMiddleware := httpapi.Bridge(authgin.AuthMiddleware(services.AuthKit, transport, authkit.RequireAuth))
+	endpoint.RegisterAll(api, (&SplitReminderHandler{Repository: services.SplitReminder}).Routes(), authMiddleware)
+	endpoint.RegisterAll(api, NewProfileHandler(services.Profile).Routes(), authMiddleware)
 	for _, request := range []struct{ method, path string }{
 		{"POST", "/api/v1/friendships/" + uuid.NewString() + "/split-reminders"},
 		{"GET", "/api/v1/friendships/" + uuid.NewString() + "/split-reminders"},
@@ -74,7 +76,7 @@ func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *reminderMai
 	} {
 		assert.Equal(t, 401, reminderRequest(protected, request.method, request.path, "", "").Code)
 	}
-	return router, mailbox
+	return router, protected, mailbox
 }
 
 func testReminderConcurrentLinking(t *testing.T, db *gorm.DB) {
@@ -142,10 +144,22 @@ func testReminderConcurrentLinking(t *testing.T, db *gorm.DB) {
 			assert.Equal(t, 200, response.Code, response.Body.String())
 		}
 	}
+	itemPath := "/api/v1/split-reminders/" + first.Data.ID.String()
+	for _, participant := range []string{owner, real} {
+		stale := reminderRequest(router, "DELETE", itemPath+"?friendshipId="+privateFriendship, "", participant)
+		assert.Equal(t, 404, stale.Code, stale.Body.String())
+		assert.Equal(t, 200, reminderRequest(router, "GET", itemPath, "", participant).Code)
+	}
+	for _, invalid := range []string{"invalid", ""} {
+		assert.Equal(t, 422, reminderRequest(router, "DELETE", itemPath+"?friendshipId="+invalid, "", owner).Code)
+	}
+	assert.Equal(t, 200, reminderRequest(router, "GET", itemPath, "", real).Code)
+	assert.Equal(t, 204, reminderRequest(router, "DELETE", itemPath+"?friendshipId="+realFriendship, "", real).Code)
+	assert.Equal(t, 404, reminderRequest(router, "GET", itemPath, "", owner).Code)
 }
 
 func testReminderSlugLinking(t *testing.T, db *gorm.DB) {
-	router, mailbox := reminderLinkingRouter(t, db)
+	router, authenticated, mailbox := reminderLinkingRouter(t, db)
 	for _, tc := range []struct {
 		name string
 		link bool
@@ -212,13 +226,26 @@ func testReminderSlugLinking(t *testing.T, db *gorm.DB) {
 				}
 				return
 			}
+			profileRequest := httptest.NewRequest("GET", "/api/v1/profile", nil)
+			for _, cookie := range verified.Result().Cookies() {
+				profileRequest.AddCookie(cookie)
+			}
+			profileResponse := httptest.NewRecorder()
+			authenticated.ServeHTTP(profileResponse, profileRequest)
+			require.Equal(t, 200, profileResponse.Code, profileResponse.Body.String())
+			var profile struct {
+				Data dto.ProfileResponse `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(profileResponse.Body.Bytes(), &profile))
+			require.NotEqual(t, uuid.Nil, profile.Data.ID)
+			real := profile.Data.ID.String()
 			var transferred struct {
 				Data dto.SplitReminderResponse `json:"data"`
 			}
 			response := reminderRequest(router, "GET", "/api/v1/split-reminders/"+originals[0].ID.String(), "", owner)
 			require.Equal(t, 200, response.Code, response.Body.String())
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &transferred))
-			real := transferred.Data.RecipientProfileID.String()
+			assert.Equal(t, profile.Data.ID, transferred.Data.RecipientProfileID)
 			newPath := "/api/v1/friendships/" + transferred.Data.FriendshipID.String() + "/split-reminders"
 			for _, participant := range []string{owner, real} {
 				list := reminderRequest(router, "GET", newPath, "", participant)
@@ -230,7 +257,7 @@ func testReminderSlugLinking(t *testing.T, db *gorm.DB) {
 				require.Len(t, meals.Data, 2)
 				for i, original := range originals {
 					original.FriendshipID = transferred.Data.FriendshipID
-					original.RecipientProfileID = transferred.Data.RecipientProfileID
+					original.RecipientProfileID = profile.Data.ID
 					assert.Equal(t, original, meals.Data[1-i])
 				}
 				notifications := reminderRequest(router, "GET", "/api/v1/notifications", "", participant)

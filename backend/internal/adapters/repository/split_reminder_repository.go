@@ -146,8 +146,12 @@ func (r *splitReminderRepository) Get(ctx context.Context, actor, id uuid.UUID) 
 	return row.SplitReminderResponse, nil
 }
 
-func (r *splitReminderRepository) Delete(ctx context.Context, actor, id uuid.UUID) error {
-	result := outstanding(r.db.WithContext(ctx), actor).Where("id = ?", id).Delete(&reminderRow{})
+func (r *splitReminderRepository) Delete(ctx context.Context, actor, id uuid.UUID, expectedFriendship *uuid.UUID) error {
+	query := outstanding(r.db.WithContext(ctx), actor).Where("id = ?", id)
+	if expectedFriendship != nil {
+		query = query.Where("friendship_id = ?", *expectedFriendship)
+	}
+	result := query.Delete(&reminderRow{})
 	if result.Error != nil {
 		return ungerr.Wrap(result.Error, "delete reminder")
 	}

@@ -416,13 +416,13 @@ export function useDeleteGroupExpense() {
   });
 }
 
-export function useSyncParticipants(expenseId: string) {
+export function useSyncParticipants() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (data: ExpenseParticipantsRequest) =>
+    mutationFn: ({ expenseId, data }: { expenseId: string; data: ExpenseParticipantsRequest }) =>
       groupExpensesApi.syncParticipants(expenseId, data),
-    onSuccess: () => {
+    onSuccess: (_, { expenseId }) => {
       queryClient.invalidateQueries({
         queryKey: queryKeys.groupExpenses.detail(expenseId),
       });

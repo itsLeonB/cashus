@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEventHandler } from "react";
+import { useEffect, useRef, useState, type FormEventHandler } from "react";
 import {
   Loader2,
   Camera,
@@ -18,7 +18,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useCreateDraftExpense } from "@/hooks/useApi";
+import type { ExpenseParticipantsRequest } from "@/lib/api/types";
+import { useCreateDraftExpense, useSyncParticipants } from "@/hooks/useApi";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
@@ -36,30 +37,35 @@ type Step = "details" | "upload" | "participants";
 
 interface NewGroupExpenseModalProps {
   open: boolean;
+  prefill?: { description: string; expenseDate?: string; payerId: string; friendId: string };
   onOpenChange: (open: boolean) => void;
 }
 
 export function NewGroupExpenseModal({
   open,
+  prefill,
   onOpenChange,
 }: Readonly<NewGroupExpenseModalProps>) {
   const { user } = useAuth();
   const defaultCurrency = user?.homeCurrency || "IDR";
-  const [description, setDescription] = useState("");
-  const [expenseDate, setExpenseDate] = useState(getTodayDateString);
-  const [expenseDateSelected, setExpenseDateSelected] = useState(false);
+  const [description, setDescription] = useState(prefill?.description ?? "");
+  const [expenseDate, setExpenseDate] = useState(() => prefill?.expenseDate ?? getTodayDateString());
+  const [expenseDateSelected, setExpenseDateSelected] = useState(!!prefill?.expenseDate);
   useEffect(() => {
-    if (open) {
+    if (open && !prefill) {
       setExpenseDate(getTodayDateString());
       setExpenseDateSelected(false);
     }
-  }, [open]);
+  }, [open, prefill]);
   const [currency, setCurrency] = useState<string>(defaultCurrency);
-  const [inputType, setInputType] = useState<InputType>("upload");
+  const [inputType, setInputType] = useState<InputType>(prefill ? "manual" : "upload");
   const [step, setStep] = useState<Step>("details");
   const [expenseId, setExpenseId] = useState<string | null>(null);
 
   const createDraft = useCreateDraftExpense();
+  const syncParticipants = useSyncParticipants();
+  const submitting = useRef(false);
+  const pending = createDraft.isPending || syncParticipants.isPending;
   const navigate = useNavigate();
   const { toast } = useToast();
   const uploadPermission = useUploadPermission();
@@ -74,10 +80,47 @@ export function NewGroupExpenseModal({
   };
 
   const handleOpenChange = (open: boolean) => {
+    if (submitting.current) return;
     if (!open) {
       resetModal();
     }
     onOpenChange(open);
+  };
+
+  const createExpense = async () => {
+    try {
+      const expense = await createDraft.mutateAsync({
+        description,
+        currency,
+        expenseDate: expenseDateSelected ? expenseDate : undefined,
+      });
+      setExpenseId(expense.id);
+      return expense.id;
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Failed to create expense",
+        description: getApiErrorMessage(error),
+      });
+      return null;
+    }
+  };
+
+  const createWithParticipants = async (data: ExpenseParticipantsRequest) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    try {
+      // Retry participant errors on the draft we just created.
+      const id = expenseId ?? await createExpense();
+      if (!id) return;
+      await syncParticipants.mutateAsync({ expenseId: id, data });
+      if (inputType === "upload") setStep("upload");
+      else navigate(`/expenses/${id}`);
+    } catch (error) {
+      toast({ variant: "destructive", title: "Failed to update participants", description: getApiErrorMessage(error) });
+    } finally {
+      submitting.current = false;
+    }
   };
 
   const handleDetailsSubmit: FormEventHandler<HTMLFormElement> = async (
@@ -94,34 +137,16 @@ export function NewGroupExpenseModal({
       return;
     }
 
-    try {
-      const expense = await createDraft.mutateAsync({
-        description: description || "",
-        currency,
-        expenseDate: expenseDateSelected ? expenseDate : undefined,
-      });
-      setExpenseId(expense.id);
-
-      if (inputType === "upload") {
-        setStep("upload");
-      } else {
-        setStep("participants");
-      }
-    } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "Failed to create expense",
-        description: getApiErrorMessage(error),
-      });
+    if (prefill) {
+      setStep("participants");
+    } else if (await createExpense()) {
+      setStep(inputType === "upload" ? "upload" : "participants");
     }
   };
 
-  const handleUploadSuccess = () => {
-    setStep("participants");
-  };
-
-  const handleSkipUpload = () => {
-    setStep("participants");
+  const finishUpload = () => {
+    if (prefill) navigate(`/expenses/${expenseId}`);
+    else setStep("participants");
   };
 
   const handleParticipantsSuccess = () => {
@@ -162,7 +187,7 @@ export function NewGroupExpenseModal({
     if (step === "upload") {
       setStep("details");
     } else if (step === "participants") {
-      if (inputType === "upload") {
+      if (!prefill && inputType === "upload") {
         setStep("upload");
       } else {
         setStep("details");
@@ -175,12 +200,14 @@ export function NewGroupExpenseModal({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-display flex items-center gap-2">
-            {step !== "details" && (
+            {step !== "details" && !(prefill && expenseId) && (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6 mr-1"
+                aria-label="Back"
+                disabled={pending}
                 onClick={handleBack}
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -272,7 +299,7 @@ export function NewGroupExpenseModal({
               {createDraft.isPending && (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               )}
-              {inputType === "upload"
+              {!prefill && inputType === "upload"
                 ? "Next: Upload Bill"
                 : "Next: Add Participants"}
             </Button>
@@ -285,7 +312,7 @@ export function NewGroupExpenseModal({
               <Label>Bill Image</Label>
               <ImageUploadArea
                 expenseId={expenseId || undefined}
-                onUploadSuccess={handleUploadSuccess}
+                onUploadSuccess={finishUpload}
               />
             </div>
 
@@ -293,14 +320,25 @@ export function NewGroupExpenseModal({
               type="button"
               variant="outline"
               className="w-full"
-              onClick={handleSkipUpload}
+              onClick={finishUpload}
             >
               Skip
             </Button>
           </div>
         )}
 
-        {step === "participants" && (
+        {/* Keep the selection mounted when going back to edit details. */}
+        {prefill ? (
+          <fieldset hidden={step !== "participants"} disabled={pending} inert={pending} className="space-y-3">
+            <legend className="text-sm font-medium">Select Participants</legend>
+            <ParticipantSelector
+              initialParticipantIds={[prefill.payerId, prefill.friendId]}
+              currentPayerId={prefill.payerId}
+              onCreate={createWithParticipants}
+              submitLabel={expenseId ? "Save participants" : "Create expense"}
+            />
+          </fieldset>
+        ) : step === "participants" && (
           <div className="space-y-3">
             <Label>Select Participants</Label>
             <ParticipantSelector

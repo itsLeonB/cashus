@@ -100,10 +100,10 @@ func TestConcurrentMigrationsSerialize(t *testing.T) {
 			t.Fatal("migration CLIs did not finish before deadline")
 		}
 	}
-	require.Equal(t, "42", d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied"))
+	require.Equal(t, "43", d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied"))
 	require.Equal(t, "0", d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND (is_applied IS NULL OR is_applied NOT IN (true,false))"))
 	out, err = d.cli().CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	require.Contains(t, string(out), "applied=0")
-	require.Equal(t, "42", strings.TrimSpace(d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied")))
+	require.Equal(t, "43", strings.TrimSpace(d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied")))
 }

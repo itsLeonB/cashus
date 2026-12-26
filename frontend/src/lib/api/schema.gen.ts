@@ -685,6 +685,23 @@ export interface paths {
         patch: operations["confirm-group-expense-draft"];
         trace?: never;
     };
+    "/api/v1/group-expenses/{groupExpenseID}/expense-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update the date of an unconfirmed group expense */
+        put: operations["update-group-expense-date"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/group-expenses/{groupExpenseID}/fees": {
         parameters: {
             query?: never;
@@ -1183,6 +1200,8 @@ export interface components {
         CreateGroupExpenseDraftInputBody: {
             currency: string;
             description?: string;
+            /** Format: date */
+            expenseDate?: string;
         };
         CreatePlanInputBody: {
             name: string;
@@ -1518,6 +1537,8 @@ export interface components {
             creator: components["schemas"]["SimpleProfile"];
             currency: string;
             description: string;
+            /** Format: date */
+            expenseDate: string;
             feesTotalAmount: string;
             id: string;
             isPreviewable: boolean;
@@ -1785,6 +1806,10 @@ export interface components {
             name: string;
             /** Format: int64 */
             quantity: number;
+        };
+        UpdateGroupExpenseDateInputBody: {
+            /** Format: date */
+            expenseDate: string;
         };
         UpdateOtherFeeInputBody: {
             amount: number | string;
@@ -3652,6 +3677,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EnvelopeExpenseConfirmationResponse"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-group-expense-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupExpenseID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGroupExpenseDateInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

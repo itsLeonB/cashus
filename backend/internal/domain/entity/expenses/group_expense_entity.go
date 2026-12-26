@@ -1,6 +1,8 @@
 package expenses
 
 import (
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/domain/entity/users"
 	"github.com/itsLeonB/go-crud"
@@ -26,6 +28,7 @@ type GroupExpense struct {
 	crud.BaseEntity
 	PayerProfileID   uuid.NullUUID
 	Currency         string
+	ExpenseDate      time.Time `gorm:"type:date"`
 	TotalAmount      decimal.Decimal
 	ItemsTotal       decimal.Decimal
 	FeesTotal        decimal.Decimal

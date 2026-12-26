@@ -6,6 +6,7 @@ package mocks
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/domain/entity/debts"
@@ -1789,6 +1790,69 @@ func (_c *MockGroupExpenseRepository_Update_Call) Return(groupExpense expenses.G
 }
 
 func (_c *MockGroupExpenseRepository_Update_Call) RunAndReturn(run func(ctx context.Context, model expenses.GroupExpense) (expenses.GroupExpense, error)) *MockGroupExpenseRepository_Update_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateExpenseDate provides a mock function for the type MockGroupExpenseRepository
+func (_mock *MockGroupExpenseRepository) UpdateExpenseDate(ctx context.Context, id uuid.UUID, date time.Time) error {
+	ret := _mock.Called(ctx, id, date)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateExpenseDate")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uuid.UUID, time.Time) error); ok {
+		r0 = returnFunc(ctx, id, date)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockGroupExpenseRepository_UpdateExpenseDate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateExpenseDate'
+type MockGroupExpenseRepository_UpdateExpenseDate_Call struct {
+	*mock.Call
+}
+
+// UpdateExpenseDate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id uuid.UUID
+//   - date time.Time
+func (_e *MockGroupExpenseRepository_Expecter) UpdateExpenseDate(ctx any, id any, date any) *MockGroupExpenseRepository_UpdateExpenseDate_Call {
+	return &MockGroupExpenseRepository_UpdateExpenseDate_Call{Call: _e.mock.On("UpdateExpenseDate", ctx, id, date)}
+}
+
+func (_c *MockGroupExpenseRepository_UpdateExpenseDate_Call) Run(run func(ctx context.Context, id uuid.UUID, date time.Time)) *MockGroupExpenseRepository_UpdateExpenseDate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uuid.UUID
+		if args[1] != nil {
+			arg1 = args[1].(uuid.UUID)
+		}
+		var arg2 time.Time
+		if args[2] != nil {
+			arg2 = args[2].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockGroupExpenseRepository_UpdateExpenseDate_Call) Return(err error) *MockGroupExpenseRepository_UpdateExpenseDate_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockGroupExpenseRepository_UpdateExpenseDate_Call) RunAndReturn(run func(ctx context.Context, id uuid.UUID, date time.Time) error) *MockGroupExpenseRepository_UpdateExpenseDate_Call {
 	_c.Call.Return(run)
 	return _c
 }

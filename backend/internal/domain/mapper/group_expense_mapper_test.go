@@ -10,12 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// These tests cover CASH-8: confirming a group expense must stamp every
-// resulting debt transaction with a real transactionDate, not the Go zero
-// value (0001-01-01) that reached the DB before this fix - see
-// ProcessConfirmedGroupExpense's call to this mapper for the caller side of
-// the same fix.
-
 func TestGroupExpenseToDebtTransactions_SetsTransactionDateOnEveryRow(t *testing.T) {
 	payerID := uuid.New()
 	participantID := uuid.New()
@@ -23,6 +17,7 @@ func TestGroupExpenseToDebtTransactions_SetsTransactionDateOnEveryRow(t *testing
 	transactionDate := time.Date(2026, time.September, 6, 0, 0, 0, 0, time.UTC)
 
 	groupExpense := expenses.GroupExpense{
+		ExpenseDate:    transactionDate,
 		PayerProfileID: uuid.NullUUID{UUID: payerID, Valid: true},
 		Currency:       "USD",
 		Description:    "Dinner",
@@ -34,7 +29,7 @@ func TestGroupExpenseToDebtTransactions_SetsTransactionDateOnEveryRow(t *testing
 		},
 	}
 
-	debtTransactions := GroupExpenseToDebtTransactions(groupExpense, transferMethodID, transactionDate)
+	debtTransactions := GroupExpenseToDebtTransactions(groupExpense, transferMethodID)
 
 	assert.Len(t, debtTransactions, 1)
 	for _, tx := range debtTransactions {
@@ -51,6 +46,7 @@ func TestGroupExpenseToDebtTransactions_ProxyParticipant_SetsTransactionDateOnBo
 	transactionDate := time.Date(2026, time.September, 6, 0, 0, 0, 0, time.UTC)
 
 	groupExpense := expenses.GroupExpense{
+		ExpenseDate:    transactionDate,
 		PayerProfileID: uuid.NullUUID{UUID: payerID, Valid: true},
 		Currency:       "USD",
 		Description:    "Groceries",
@@ -63,7 +59,7 @@ func TestGroupExpenseToDebtTransactions_ProxyParticipant_SetsTransactionDateOnBo
 		},
 	}
 
-	debtTransactions := GroupExpenseToDebtTransactions(groupExpense, transferMethodID, transactionDate)
+	debtTransactions := GroupExpenseToDebtTransactions(groupExpense, transferMethodID)
 
 	// A proxied participant produces 2 rows (proxy<->participant, payer<->proxy)
 	// - both must carry the same transactionDate.

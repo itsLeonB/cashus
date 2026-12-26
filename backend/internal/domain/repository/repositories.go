@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/domain/entity/debts"
@@ -22,6 +23,7 @@ type DebtTransactionRepository interface {
 
 type GroupExpenseRepository interface {
 	crud.Repository[expenses.GroupExpense]
+	UpdateExpenseDate(ctx context.Context, id uuid.UUID, date time.Time) error
 	SyncParticipants(ctx context.Context, groupExpenseID uuid.UUID, participants []expenses.ExpenseParticipant) error
 	DeleteItemParticipants(ctx context.Context, expenseID uuid.UUID, newParticipantProfileIDs []uuid.UUID) error
 	FindAllByOwnership(ctx context.Context, profileID uuid.UUID, ownership expenses.ExpenseOwnership, status expenses.ExpenseStatus, limit int) ([]expenses.GroupExpense, error)

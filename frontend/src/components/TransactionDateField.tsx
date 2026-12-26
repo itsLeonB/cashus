@@ -30,12 +30,16 @@ interface TransactionDateFieldProps {
   id?: string;
   value: string;
   onChange: (value: string) => void;
+  required?: boolean;
+  disabled?: boolean;
 }
 
 export function TransactionDateField({
   id,
   value,
   onChange,
+  required = false,
+  disabled = false,
 }: Readonly<TransactionDateFieldProps>) {
   const [open, setOpen] = useState(false);
 
@@ -44,6 +48,7 @@ export function TransactionDateField({
       <PopoverTrigger asChild>
         <Button
           id={id}
+          disabled={disabled}
           type="button"
           variant="outline"
           className="w-full justify-start text-left font-normal"
@@ -62,15 +67,17 @@ export function TransactionDateField({
             or mislabel as "today" — the wrong cell. */}
         <Calendar
           mode="single"
+          required={required}
+          disableNavigation={disabled}
           timeZone="UTC"
           selected={parseTransactionDateValue(value)}
           onSelect={(date) => {
-            if (!date) return;
+            if (!date || disabled) return;
             onChange(formatTransactionDateValue(date));
             setOpen(false);
           }}
           disabled={(date) =>
-            formatTransactionDateValue(date) > getTodayDateString()
+            disabled || formatTransactionDateValue(date) > getTodayDateString()
           }
           autoFocus
         />

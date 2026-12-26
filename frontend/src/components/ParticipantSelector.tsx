@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useSyncParticipants, useFriendships } from "@/hooks/useApi";
 import { useToast } from "@/hooks/use-toast";
 import { getApiErrorMessage } from "@/lib/api/errors";
+import type { ExpenseParticipantsRequest } from "@/lib/api/types";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   Select,
@@ -24,6 +25,8 @@ export interface ParticipantProfile {
 
 interface ParticipantSelectorProps {
   expenseId?: string;
+  initialParticipantIds?: string[];
+  onCreate?: (data: ExpenseParticipantsRequest) => Promise<void>;
   currentParticipants?: ParticipantProfile[];
   currentPayerId?: string | null;
   currentProxyMap?: Record<string, string>;
@@ -40,6 +43,8 @@ const EMPTY_PROXY_MAP: Record<string, string> = {};
 
 export function ParticipantSelector({
   expenseId,
+  initialParticipantIds,
+  onCreate,
   currentParticipants = EMPTY_PARTICIPANTS,
   currentPayerId = null,
   currentProxyMap = EMPTY_PROXY_MAP,
@@ -55,6 +60,7 @@ export function ParticipantSelector({
 
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>(
     () => {
+      if (initialParticipantIds) return initialParticipantIds;
       if (currentParticipants.length > 0) {
         return currentParticipants.map((p) => p.profileId);
       }
@@ -69,20 +75,11 @@ export function ParticipantSelector({
     () => currentProxyMap,
   );
   const [showAddForm, setShowAddForm] = useState(false);
-  const { data: friendships, isLoading, refetch } = useFriendships();
-  const syncParticipants = useSyncParticipants(expenseId || "");
+  const { data: friendships, isLoading, isError, refetch } = useFriendships();
+  const syncParticipants = useSyncParticipants();
 
   // Capture initial selection for stable sorting across renders while mounted
-  const initialSelectionAtOpen = useMemo(() => {
-    let ids: string[] = [];
-    if (currentParticipants.length > 0) {
-      ids = currentParticipants.map((p) => p.profileId);
-    } else if (user?.id) {
-      ids = [user.id];
-    }
-    return new Set(ids);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Only capture once on mount to ensure stable ordering during interaction
+  const [initialSelectionAtOpen] = useState(() => new Set(selectedParticipants));
 
   const handleAnonymousFriendCreated = async (profileId: string) => {
     await refetch();
@@ -227,7 +224,7 @@ export function ParticipantSelector({
     }
 
     if (!expenseId) {
-      onSuccess?.();
+      await onCreate?.({ participantProfileIds: selectedParticipants, payerProfileId, proxyByProfileIds: {} });
       return;
     }
 
@@ -246,9 +243,8 @@ export function ParticipantSelector({
 
     try {
       await syncParticipants.mutateAsync({
-        participantProfileIds: selectedParticipants,
-        proxyByProfileIds,
-        payerProfileId,
+        expenseId,
+        data: { participantProfileIds: selectedParticipants, proxyByProfileIds, payerProfileId },
       });
       toast({ title: "Participants updated successfully" });
       onSuccess?.();
@@ -268,6 +264,13 @@ export function ParticipantSelector({
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
       );
+    }
+
+    if (onCreate && (isError || selectedParticipants.some(id => !allProfiles.some(profile => profile.profileId === id)))) {
+      return <div role="alert">
+        <p>Could not load all selected participants.</p>
+        <Button type="button" variant="outline" onClick={() => void refetch()}>Retry loading friends</Button>
+      </div>;
     }
 
     if (selectableProfiles.length === 0) {

@@ -13,7 +13,7 @@ export interface Notification {
 export const notificationApi = {
   getUnread: () => apiClient.get<Notification[]>("/notifications"),
 
-  markAsRead: (id: string) => apiClient.patch(`/notifications/${id}`),
+  markAsRead: (id: string) => apiClient.patch(`/notifications/${encodeURIComponent(id)}`),
 
   markAllAsRead: () => apiClient.patch("/notifications"),
 

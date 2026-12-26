@@ -44,10 +44,10 @@ function NotificationItem({
   onNavigate,
 }: Readonly<NotificationItemProps>) {
   const navigate = useNavigate();
-  const markAsReadMutation = useMarkNotificationAsRead(notification.id);
+  const markAsReadMutation = useMarkNotificationAsRead();
 
   const handleClick = () => {
-    markAsReadMutation.mutate();
+    markAsReadMutation.mutate(notification.id);
     const route = resolveNotificationRoute(notification);
     // Clear persistence context as we are now consuming it
     clearNotificationContext();

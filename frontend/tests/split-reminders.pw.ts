@@ -20,6 +20,91 @@ async function navigate(page: Page, path: string) {
   await page.evaluate(path => { history.pushState({}, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path);
 }
 
+for (const width of [375, 1440]) {
+  test(`received reminder dot persists until the last received removal at ${width}px`, async ({ page, servers, api }) => {
+    await page.setViewportSize({ width, height: 900 });
+    api.fail = 0;
+    api.viewer = "friend";
+    await page.goto(servers.absent + "friends/friendship/reminders");
+    await description(page).fill("Supper");
+    await enter(page);
+    await expect(page.getByRole("form").getByRole("status")).toHaveText("Split reminder sent.");
+    api.viewer = "me";
+    await page.goto(servers.absent + "friends/friendship");
+    const inbox = page.locator("[data-reminder-inbox]");
+    const dot = inbox.locator('span[aria-hidden="true"]');
+    await expect(inbox).toHaveAccessibleName("Reminders, 2 received open");
+    await expect(dot).toHaveCount(1);
+    await expect(dot).toBeVisible();
+    await expect(dot).toBeEmpty();
+    await expect(dot).toHaveClass(/bg-destructive/);
+    await expect(dot).toHaveCSS("width", "8px");
+    await expect(dot).toHaveCSS("height", "8px");
+    await expect(inbox).not.toContainText(/\d/);
+    await open(page);
+    await back(page);
+    await expect(inbox).toBeFocused();
+    await expect(inbox).toHaveAccessibleName("Reminders, 2 received open");
+    await expect(dot).toBeVisible();
+    for (const [meal, remaining] of [["Dinner", 1], ["Supper", 0]] as const) {
+      await open(page);
+      const before = gets(api).length;
+      const item = page.getByRole("listitem").filter({ hasText: meal });
+      await item.getByRole("button", { name: "Mark as done" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Mark as done" }).click();
+      await expect(item).toHaveCount(0);
+      await expect.poll(() => gets(api).length).toBeGreaterThan(before);
+      await back(page);
+      await expect(inbox).toHaveAccessibleName(`Reminders, ${remaining} received open`);
+      await expect(dot).toHaveCount(remaining);
+      if (remaining) await expect(dot).toBeVisible();
+      await expect(inbox).not.toContainText(/\d/);
+    }
+    await open(page);
+    await expect(page.getByRole("listitem")).toHaveCount(1);
+    await expect(page.getByRole("listitem")).toContainText("Lunch");
+    await expect(page.getByRole("listitem")).toContainText("Sent by you");
+    await back(page);
+    await page.reload();
+    await expect(inbox).toHaveAccessibleName("Reminders, 0 received open");
+    await expect(dot).toHaveCount(0);
+  });
+}
+
+test("the reminder button stays available without a dot while loading or failed and recovers on retry", async ({ page, servers }) => {
+  let loading = true;
+  let failed = true;
+  let release = () => {};
+  await page.route("**/api/v1/friendships/friendship/split-reminders", async route => {
+    if (route.request().method() !== "GET") { await route.fallback(); return; }
+    if (loading) await new Promise<void>(resolve => { release = resolve; });
+    if (failed) { await route.fulfill({ status: 500, json: { detail: "Server error" } }); return; }
+    await route.fallback();
+  });
+  await page.goto(servers.absent + "friends/friendship");
+  const inbox = page.locator("[data-reminder-inbox]");
+  const dot = inbox.locator('span[aria-hidden="true"]');
+  await expect(inbox).toHaveAccessibleName("Reminders, count unavailable");
+  await expect(dot).toHaveCount(0);
+  await open(page);
+  await expect(page.getByRole("status").filter({ hasText: "Loading reminders…" })).toBeVisible();
+  loading = false;
+  release();
+  await expect(page.getByRole("button", { name: "Retry loading reminders" })).toBeVisible();
+  await back(page);
+  await expect(inbox).toHaveAccessibleName("Reminders, count unavailable");
+  await expect(dot).toHaveCount(0);
+  await open(page);
+  const retry = page.getByRole("button", { name: "Retry loading reminders" });
+  await expect(retry).toBeVisible();
+  failed = false;
+  await retry.click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Dinner" })).toBeVisible();
+  await back(page);
+  await expect(inbox).toHaveAccessibleName("Reminders, 1 received open");
+  await expect(dot).toBeVisible();
+});
+
 test("registered meals require a local date and default to today", async ({ page, context, servers, api }) => {
   const clock = await context.newCDPSession(page);
   await clock.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
@@ -305,6 +390,7 @@ test("anonymous friends save privately before sharing and reload their list", as
   const saved = page.getByRole("listitem").filter({ hasText: "lunch at Sora" });
   await expect(saved).toContainText("Private · Only you can see this reminder");
   await expect(saved.locator("time")).toHaveText("7/4/2026");
+  await expect(page.getByRole("button", { name: "Add bill" })).toHaveCount(0);
   await expect(saved.getByRole("button", { name: "Preview message" })).toBeVisible();
   await back(page);
   await expect(page.locator("[data-reminder-inbox]")).toBeFocused();

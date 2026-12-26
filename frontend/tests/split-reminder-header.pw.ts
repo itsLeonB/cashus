@@ -65,7 +65,7 @@ test("friend card keeps aligned balances and usable actions at narrow widths and
         && actions.every(action => { const rect = action.getBoundingClientRect(); return rect.width >= 43.9 && rect.height >= 43.9 && rect.left >= bounds.left && rect.right <= bounds.right; })
         && content.scrollWidth <= content.clientWidth
         && content.querySelector('[aria-label="Transfer Methods"] svg')!.getAttribute("aria-hidden") === "true"
-        && content.querySelector("[data-reminder-inbox] span:last-child")!.textContent === "1";
+        && content.querySelector('[data-reminder-inbox] span[aria-hidden="true"]')?.textContent === "";
       const evidence = { result, width, overflow: [content.scrollWidth, content.clientWidth], labels: labels.map(label => getComputedStyle(label).display), actions: actions.map(action => ({ text: action.textContent, width: action.getBoundingClientRect().width, height: action.getBoundingClientRect().height })) };
       content.style.width = ""; content.style.boxSizing = "";
       return evidence;

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Inbox } from "lucide-react";
 import {
@@ -10,11 +10,16 @@ import { SplitReminderForm } from "@/components/SplitReminderForm";
 import { SavedReminderMessage } from "@/components/SavedReminderMessage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { NewGroupExpenseModal, type ExpensePrefill } from "@/components/NewGroupExpenseModal";
+import { formatTransactionDateValue } from "@/lib/validations/transaction";
 import { getApiErrorMessage } from "@/lib/api/errors";
+import type { SplitReminder } from "@/lib/api/types";
 
-export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous, page = false, profileId = "" }: Readonly<{
-  friendshipId: string; friendProfileId: string; anonymous: boolean; page?: boolean; profileId?: string;
+export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous, page = false, profileId = "", friendshipError = false }: Readonly<{
+  friendshipId: string; friendProfileId: string; anonymous: boolean; page?: boolean; profileId?: string; friendshipError?: boolean;
 }>) {
+  const [prefill, setPrefill] = useState<ExpensePrefill | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const reminders = useSplitReminders(friendshipId);
   const remove = useDeleteSplitReminder(friendshipId);
   const send = useSendSplitReminder(friendshipId);
@@ -25,16 +30,19 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
   useEffect(() => { if (removed) openRemindersTitle.current?.focus(); }, [removed]);
   const base = `/friends/${friendshipId}`;
   const count = reminders.isSuccess ? reminders.data.filter((r) => r.senderProfileId === friendProfileId).length : 0;
+  const canAddBill = (item: SplitReminder) => !anonymous && !!profileId &&
+    item.recipientProfileId === profileId && item.senderProfileId === friendProfileId && item.friendshipId === friendshipId;
   if (!page) return <Button asChild variant="outline" className="relative min-h-11 min-w-11 px-3 @min-[36rem]:px-4">
     <Link to={`${base}/reminders`} aria-label={reminders.isSuccess ? `Reminders, ${count} received open` : "Reminders, count unavailable"} data-reminder-inbox>
       <Inbox aria-hidden="true" />
       <span className="hidden @min-[36rem]:inline">Reminders</span>
-      {count > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-destructive px-1.5 text-xs text-destructive-foreground @min-[36rem]:static @min-[36rem]:ml-1">{count}</span>}
+      {count > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 size-2 rounded-full bg-destructive" />}
     </Link>
   </Button>;
   return <div className="space-y-6">
     <Link to={base} className="text-muted-foreground hover:text-foreground">Back to friend</Link>
     <h1 ref={title} tabIndex={-1} className="text-2xl font-display font-bold">Split reminders</h1>
+    {friendshipError ? <p role="alert">Could not load friendship.</p> : <>
     <p>{anonymous ? "Save a private reminder about a meal your friend paid for. Only you can see it until you link profiles. Sharing a meal message is optional. This does not create a debt." : "Ask the friend who paid to record and split a shared expense. This does not create a debt."}</p>
     <Card><CardContent className="space-y-4 pt-6">
       <SplitReminderForm key={anonymous ? "private" : "in-app"} privateReminder={anonymous} draftKey={JSON.stringify([anonymous ? "private" : "in-app", profileId, friendshipId])} onSend={async (data) => { await send.mutateAsync(data); }} />
@@ -52,6 +60,23 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
           <p className="break-words">{reminder.description}</p>
           {reminder.mealDate && <p>Meal date: <time dateTime={reminder.mealDate}>{new Date(reminder.mealDate).toLocaleDateString()}</time></p>}
           {anonymous && <SavedReminderMessage reminder={reminder} />}
+          {reminders.isFetchedAfterMount && canAddBill(reminder) && (
+            <Button className="mr-2" disabled={reminders.fetchStatus !== "idle" || remove.isPending}
+              onClick={async event => {
+                const button = event.currentTarget;
+                const fresh = await reminders.refetch();
+                if (!button.isConnected || !fresh.isSuccess || fresh.fetchStatus !== "idle") return;
+                const item = fresh.data.find(row => row.id === reminder.id);
+                if (!item || !canAddBill(item)) return;
+                trigger.current = button;
+                setPrefill({
+                  description: item.description,
+                  expenseDate: item.mealDate ? formatTransactionDateValue(new Date(item.mealDate)) : undefined,
+                  payerId: item.recipientProfileId,
+                  friendId: item.senderProfileId,
+                });
+              }}>Add bill</Button>
+          )}
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="outline" aria-disabled={remove.isPending} onClick={(event) => { if (remove.isPending) event.preventDefault(); }}>Mark as done</Button>
@@ -71,5 +96,14 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
         </li>)}
       </ul>}
     </CardContent></Card>
+    </>}
+    {prefill && <NewGroupExpenseModal open prefill={prefill}
+      onOpenChange={open => { if (!open) setPrefill(null); }}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        const button = trigger.current;
+        (button?.isConnected && !button.disabled ? button : openRemindersTitle.current)?.focus();
+      }}
+    />}
   </div>;
 }

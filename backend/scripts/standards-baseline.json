@@ -750,7 +750,7 @@
   },
   {
     "file": "internal/domain/service/push_notification_service.go",
-    "line": 161,
+    "line": 172,
     "column": 3,
     "rule": "library-error-wrap",
     "source": "return err"

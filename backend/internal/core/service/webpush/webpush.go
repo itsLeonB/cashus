@@ -1,6 +1,9 @@
 package webpush
 
 import (
+	"net/http"
+	"time"
+
 	"github.com/SherClockHolmes/webpush-go"
 	"github.com/itsLeonB/cashback/internal/core/config"
 	"github.com/itsLeonB/cashback/internal/core/logger"
@@ -18,6 +21,7 @@ type webpushClient struct {
 func NewWebPush(cfg config.Push) *webpushClient {
 	return &webpushClient{
 		&webpush.Options{
+			HTTPClient:      &http.Client{Timeout: 10 * time.Second},
 			VAPIDPublicKey:  cfg.VapidPublicKey,
 			VAPIDPrivateKey: cfg.VapidPrivateKey,
 			Subscriber:      cfg.VapidSubject,
@@ -47,14 +51,14 @@ func (wc *webpushClient) Send(subscription Subscription) error {
 	}
 
 	resp, err := webpush.SendNotification(subscription.Payload, webpushSub, wc.opts)
+	if err != nil {
+		return ungerr.Wrap(err, "send web push")
+	}
 	defer func() {
 		if e := resp.Body.Close(); e != nil {
 			logger.Errorf("error closing response body: %v", e)
 		}
 	}()
-	if err != nil {
-		return err
-	}
 
 	// Check response status
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

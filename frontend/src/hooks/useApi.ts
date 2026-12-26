@@ -331,10 +331,11 @@ export function useGroupExpense(
   });
 }
 
-export function useCreateDraftExpense() {
+export function useCreateDraftExpense(networkMode: "always" | "online" = "online") {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode,
     mutationFn: groupExpensesApi.createDraft,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.groupExpenses.all });
@@ -416,13 +417,14 @@ export function useDeleteGroupExpense() {
   });
 }
 
-export function useSyncParticipants(expenseId: string) {
+export function useSyncParticipants(networkMode: "always" | "online" = "online") {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (data: ExpenseParticipantsRequest) =>
+    networkMode,
+    mutationFn: ({ expenseId, data }: { expenseId: string; data: ExpenseParticipantsRequest }) =>
       groupExpensesApi.syncParticipants(expenseId, data),
-    onSuccess: () => {
+    onSuccess: (_, { expenseId }) => {
       queryClient.invalidateQueries({
         queryKey: queryKeys.groupExpenses.detail(expenseId),
       });
@@ -624,11 +626,11 @@ export function useUnreadNotifications() {
   });
 }
 
-export function useMarkNotificationAsRead(id: string) {
+export function useMarkNotificationAsRead() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: () => notificationApi.markAsRead(id),
+    mutationFn: notificationApi.markAsRead,
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: queryKeys.notifications.unread,

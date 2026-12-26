@@ -12,7 +12,7 @@ import (
 
 func TestGroupExpenseDateHTTPPostgres(t *testing.T) {
 	db := newFinanceTestDB(t).WithContext(t.Context())
-	router := reminderFinanceRouter(db)
+	router := reminderFinanceRouter(db, &reminderQueue{})
 	creator, participant := uuid.NewString(), uuid.NewString()
 	require.NoError(t, db.Exec(`INSERT INTO user_profiles(id,name) VALUES (?, 'Creator'), (?, 'Participant')`, creator, participant).Error)
 	const base = "/api/v1/group-expenses"

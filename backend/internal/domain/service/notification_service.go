@@ -12,6 +12,7 @@ import (
 	"github.com/itsLeonB/cashback/internal/domain/message"
 	"github.com/itsLeonB/cashback/internal/domain/repository"
 	"github.com/itsLeonB/ezutil/v2"
+	"github.com/itsLeonB/go-crud"
 )
 
 type notificationService struct {
@@ -39,6 +40,23 @@ func NewNotificationService(
 		expenseSvc,
 		taskQueue,
 	}
+}
+
+func (ns *notificationService) HandleSplitReminderCreated(ctx context.Context, msg message.SplitReminderCreated) error {
+	alert, err := ns.repo.FindFirst(ctx, crud.Specification[entity.Notification]{Model: msg.Notification()})
+	if err != nil {
+		return err
+	}
+	if alert.IsZero() {
+		// Older API instances queued the event without saving the alert.
+		return ns.publishNotification(ctx, func(context.Context) (entity.Notification, error) {
+			return msg.Notification(), nil
+		})
+	}
+	if !alert.ReadAt.Valid && !alert.PushedAt.Valid {
+		ns.taskQueue.AsyncEnqueue(ctx, message.NotificationCreated{ID: alert.ID})
+	}
+	return nil
 }
 
 func (ns *notificationService) HandleDebtCreated(ctx context.Context, msg message.DebtCreated) error {
@@ -128,6 +146,9 @@ func (ns *notificationService) publishNotification(ctx context.Context, construc
 		return err
 	}
 
-	go ns.taskQueue.AsyncEnqueue(ctx, message.NotificationCreated{ID: createdNotif.ID})
+	// ON CONFLICT DO NOTHING returns no database-generated ID on replay.
+	if !createdNotif.IsZero() {
+		ns.taskQueue.AsyncEnqueue(ctx, message.NotificationCreated{ID: createdNotif.ID})
+	}
 	return nil
 }

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useMemo } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useMemo, useState } from "react";
+import { useLocation, useSearchParams, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/queryKeys";
 import {
   useUnreadNotifications,
   useMarkNotificationAsRead,
 } from "@/hooks/useApi";
-import { queryKeys } from "@/lib/queryKeys";
 import { resolveNotificationRoute } from "@/lib/notificationResolvers";
 import {
   getNotificationContext,
@@ -17,8 +17,13 @@ export function NotificationHandler() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const notificationId = searchParams.get("notification_id");
+  const reminderId = searchParams.get("reminder_id");
   const lastProcessedId = useRef<string | null>(null);
   const lastRefetchedId = useRef<string | null>(null);
+  const [missingId, setMissingId] = useState<string | null>(null);
+  const { pathname } = useLocation();
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => { setUnavailable(false); }, [pathname]);
 
   const {
     data: notifications,
@@ -33,11 +38,14 @@ export function NotificationHandler() {
     [notifications, notificationId],
   );
 
-  const markAsRead = useMarkNotificationAsRead(notificationId || "");
+  const markAsRead = useMarkNotificationAsRead();
 
   // Restore notificationId from persistence if missing from URL
   useEffect(() => {
     if (!notificationId) {
+      lastProcessedId.current = null;
+      lastRefetchedId.current = null;
+      setMissingId(null);
       const persisted = getNotificationContext();
       if (persisted) {
         console.log(
@@ -45,10 +53,10 @@ export function NotificationHandler() {
           persisted,
         );
         // Put it back in the URL to trigger the normal flow
+        const params = new URLSearchParams({ notification_id: persisted.notification_id, source: persisted.source });
+        if (persisted.reminder_id) params.set("reminder_id", persisted.reminder_id);
         navigate(
-          {
-            search: `?notification_id=${persisted.notification_id}&source=${persisted.source}`,
-          },
+          { search: `?${params}` },
           { replace: true },
         );
       }
@@ -61,6 +69,7 @@ export function NotificationHandler() {
       notificationId &&
       isSuccess &&
       !notification &&
+      !reminderId &&
       !isFetching &&
       lastRefetchedId.current !== notificationId
     ) {
@@ -68,15 +77,27 @@ export function NotificationHandler() {
         "[NotificationHandler] ID not found in list, forcing refetch...",
       );
       lastRefetchedId.current = notificationId;
-      refetch();
+      void refetch().then(result => {
+        if (result.isSuccess && !result.data.some(item => item.id === notificationId)) {
+          setMissingId(notificationId);
+        }
+      });
     }
-  }, [notificationId, isSuccess, notification, isFetching, refetch]);
+  }, [notificationId, reminderId, isSuccess, notification, isFetching, refetch]);
+
+  useEffect(() => {
+    if (notificationId && !reminderId && !notification && missingId === notificationId) {
+      lastProcessedId.current = notificationId;
+      clearNotificationContext();
+      setUnavailable(true);
+      navigate({ search: "" }, { replace: true });
+    }
+  }, [notificationId, reminderId, notification, missingId, navigate]);
 
   useEffect(() => {
     if (
       notificationId &&
-      isSuccess &&
-      notification &&
+      (reminderId || (isSuccess && notification)) &&
       notificationId !== lastProcessedId.current
     ) {
       console.log(
@@ -85,20 +106,25 @@ export function NotificationHandler() {
         notification,
       );
       lastProcessedId.current = notificationId;
+      setUnavailable(false);
 
       // Mark as read in the background
-      markAsRead.mutate();
+      markAsRead.mutate(notificationId);
 
       // Resolve route and navigate
-      const route = resolveNotificationRoute(notification);
+      const route = reminderId
+        ? `/split-reminders/${encodeURIComponent(reminderId)}`
+        : resolveNotificationRoute(notification);
       if (route) {
+        const detailId = reminderId || (notification?.type === "split-reminder-created" && notification.entityId);
+        if (detailId) void queryClient.invalidateQueries({ queryKey: queryKeys.splitReminders.detail(detailId) });
         console.log("[NotificationHandler] Redirecting to:", route);
         // Clear persistence context as we are now consuming it
         clearNotificationContext();
         navigate(route, { replace: true });
       }
     }
-  }, [notificationId, notification, isSuccess, navigate, markAsRead]);
+  }, [notificationId, reminderId, notification, isSuccess, navigate, markAsRead, queryClient]);
 
   // Log error if unread notifications fetch fails
   useEffect(() => {
@@ -110,32 +136,5 @@ export function NotificationHandler() {
     }
   }, [notificationId, isError, error]);
 
-  useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
-
-    const handleMessage = (event: MessageEvent) => {
-      console.log("[NotificationHandler] Received SW message:", event.data);
-      if (event.data?.type === "NOTIFICATION_CLICK") {
-        const id = event.data.notificationId;
-        console.log(
-          "[NotificationHandler] Eagerly invalidating and navigating to id:",
-          id,
-        );
-
-        // Eagerly invalidate to trigger fetch immediately
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.notifications.unread,
-        });
-
-        // Set query param to trigger the main effect
-        navigate({ search: `?notification_id=${id}` }, { replace: true });
-      }
-    };
-
-    navigator.serviceWorker.addEventListener("message", handleMessage);
-    return () =>
-      navigator.serviceWorker.removeEventListener("message", handleMessage);
-  }, [navigate, queryClient]);
-
-  return null;
+  return unavailable ? <p role="alert">This notification is no longer available.</p> : null;
 }

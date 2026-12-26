@@ -37,7 +37,7 @@ func reminderRequest(router *gin.Engine, method, path, body, actor string) *http
 	return response
 }
 func TestSendSplitReminderRejectsInvalidInput(t *testing.T) {
-	router := reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(nil)})
+	router := reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(nil, nil)})
 	for _, tc := range []struct{ name, body string }{
 		{"missing meal date", `{"description":"meal"}`},
 		{"null meal date", `{"description":"meal","mealDate":null}`},
@@ -58,7 +58,7 @@ func TestSendSplitReminderRejectsInvalidInput(t *testing.T) {
 }
 
 func TestSendSplitReminderRejectsMalformedTimestamps(t *testing.T) {
-	router := reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(nil)})
+	router := reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(nil, nil)})
 	for _, tc := range []struct {
 		name     string
 		mealDate string

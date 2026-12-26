@@ -54,13 +54,15 @@ func accessibleFriendship(db *gorm.DB, actor, id uuid.UUID) (users.Friendship, e
 	return f, nil
 }
 
-func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uuid.UUID, description string, mealDate time.Time) (dto.SplitReminderResponse, error) {
+func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uuid.UUID, description string, mealDate time.Time) (dto.SplitReminderResponse, bool, error) {
+	var direct bool
 	var row reminderRow
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		f, err := accessibleFriendship(tx, actor, friendship)
 		if err != nil {
 			return err
 		}
+		direct = f.Type == users.Real
 		recipient := f.ProfileID1
 		if recipient == actor {
 			recipient = f.ProfileID2
@@ -90,7 +92,7 @@ func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uu
 	}
 	row.CreatedAt = row.CreatedAt.UTC()
 	row.UpdatedAt = row.UpdatedAt.UTC()
-	return row.SplitReminderResponse, err
+	return row.SplitReminderResponse, direct && err == nil, err
 }
 
 func (r *splitReminderRepository) List(ctx context.Context, actor, friendship uuid.UUID) ([]dto.SplitReminderResponse, error) {

@@ -40,6 +40,7 @@ func constructResolverMap() map[string]TitleResolver {
 		expenseConfirmedResolver{},
 		friendRequestReceivedResolver{},
 		friendshipCreatedResolver{},
+		splitReminderCreatedResolver{},
 	}
 
 	resolverMap := make(map[string]TitleResolver, len(resolvers))

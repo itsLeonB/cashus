@@ -4,6 +4,8 @@
  * during token refreshes or re-authentication.
  */
 
+import { z } from "zod";
+
 export type NotificationSource =
   | "push"
   | "deep-link"
@@ -12,10 +14,16 @@ export type NotificationSource =
 
 export interface NotificationContext {
   notification_id: string;
+  reminder_id?: string;
   source: NotificationSource;
 }
 
 const STORAGE_KEY = "cashus_notification_context";
+const contextSchema = z.object({
+  notification_id: z.string().refine(id => id.trim().length > 0),
+  reminder_id: z.string().refine(id => id.trim().length > 0).optional(),
+  source: z.string(),
+});
 
 // In-memory persistence
 let memoryContext: NotificationContext | null = null;
@@ -51,15 +59,16 @@ export function getNotificationContext(): NotificationContext | null {
   try {
     const stored = sessionStorage.getItem(STORAGE_KEY);
     if (stored) {
-      // SAFETY: the only writer of this storage key is
-      // persistNotificationContext() below, which always serializes a
-      // NotificationContext, so parsing it back as NotificationContext is safe.
-      const parsed = JSON.parse(stored) as NotificationContext;
-      // Sync memory state
-      memoryContext = parsed;
-      return parsed;
+      const parsed = contextSchema.safeParse(JSON.parse(stored));
+      if (!parsed.success) {
+        clearNotificationContext();
+        return null;
+      }
+      memoryContext = parsed.data;
+      return memoryContext;
     }
   } catch (error) {
+    clearNotificationContext();
     console.error(
       "Failed to retrieve notification context from sessionStorage:",
       error,

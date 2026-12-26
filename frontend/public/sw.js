@@ -40,6 +40,51 @@ self.addEventListener("message", (event) => {
   }
 });
 
+// ------------------ Push ------------------
+self.addEventListener("push", (event) => {
+  if (!event.data) return;
+  let payload;
+  try {
+    payload = event.data.json();
+  } catch {
+    return;
+  }
+  // Push data is an external boundary; never coerce objects into route IDs.
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof
+  if (typeof payload?.title !== "string" || typeof payload?.data?.notification_id !== "string" || !payload.data.notification_id.trim()) return;
+  const data = { notification_id: payload.data.notification_id };
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof
+  if (typeof payload.data.reminder_id === "string" && payload.data.reminder_id.trim()) {
+    data.reminder_id = payload.data.reminder_id;
+  }
+  event.waitUntil(self.registration.showNotification(payload.title, { data }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data;
+  // Notification data can come from an older worker or external push.
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof
+  if (typeof data?.notification_id !== "string" || !data.notification_id.trim()) return;
+  const params = new URLSearchParams({ notification_id: data.notification_id, source: "push" });
+  const message = { type: "NOTIFICATION_CLICK", notificationId: data.notification_id };
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof
+  if (typeof data.reminder_id === "string" && data.reminder_id.trim()) {
+    params.set("reminder_id", data.reminder_id);
+    message.reminderId = data.reminder_id;
+  }
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const client = windows.find(window => new URL(window.url).origin === self.location.origin);
+    if (client) {
+      await client.focus();
+      client.postMessage(message);
+    } else {
+      await self.clients.openWindow(`${self.location.origin}/friends?${params}`);
+    }
+  })());
+});
+
 // ------------------ Install ------------------
 self.addEventListener("install", (event) => {
   event.waitUntil(

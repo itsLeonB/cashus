@@ -29,6 +29,10 @@ const notificationConfigs = {
     route: (notification) => `/friends/${notification.entityId}`,
   },
 
+  "split-reminder-created": {
+    route: (notification) => `/split-reminders/${encodeURIComponent(notification.entityId)}`,
+  },
+
   "expense-confirmed": {
     route: (notification) => `/expenses/${notification.entityId}`,
   },

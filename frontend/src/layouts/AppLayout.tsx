@@ -80,7 +80,6 @@ export function AppLayout() {
   return (
     <div className="min-h-dvh bg-background">
       <Seo noindex />
-      <NotificationHandler />
       {/* Mobile sidebar backdrop */}
       {sidebarOpen && (
         <div
@@ -209,6 +208,7 @@ export function AppLayout() {
 
         {/* Page content */}
         <main className="p-4 lg:p-8">
+          <NotificationHandler />
           <Outlet />
         </main>
       </div>

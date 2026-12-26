@@ -21,6 +21,8 @@ export function useNotificationIntent() {
         notification_id: notificationId,
         source: source || "deep-link",
       };
+      const reminderId = searchParams.get("reminder_id");
+      if (reminderId?.trim()) context.reminder_id = reminderId;
 
       console.log("[NotificationIntent] Detected context in URL:", context);
       persistNotificationContext(context);

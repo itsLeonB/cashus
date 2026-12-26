@@ -34,6 +34,23 @@ func (p *reminderPush) Send(sub webpush.Subscription) error {
 	return p.err
 }
 
+func testRejectedPushClaims(t *testing.T, db *gorm.DB, delivery service.PushNotificationService, push message.NotificationCreated, client *reminderPush) {
+	t.Helper()
+	db = db.WithContext(t.Context())
+	// Reject pushed_at first on UPDATE, then at COMMIT in the disposable database.
+	require.NoError(t, db.Exec("CREATE TABLE allowed_pushes(at_time timestamptz PRIMARY KEY)").Error)
+	for _, constraint := range []string{
+		"ALTER TABLE notifications ADD CONSTRAINT reject_push CHECK (pushed_at IS NULL) NOT VALID",
+		"ALTER TABLE notifications ADD CONSTRAINT reject_push FOREIGN KEY (pushed_at) REFERENCES allowed_pushes(at_time) DEFERRABLE INITIALLY DEFERRED NOT VALID",
+	} {
+		require.NoError(t, db.Exec(constraint).Error)
+		assert.Error(t, delivery.Deliver(t.Context(), push))
+		assert.Empty(t, client.sent)
+		require.NoError(t, db.Exec("ALTER TABLE notifications DROP CONSTRAINT reject_push").Error)
+	}
+	require.NoError(t, db.Exec("DROP TABLE allowed_pushes").Error)
+}
+
 func unreadAlerts(t *testing.T, router *gin.Engine, actor string) []dto.NotificationResponse {
 	t.Helper()
 	resp := reminderRequest(router, "GET", "/api/v1/notifications", "", actor)
@@ -111,12 +128,15 @@ func testReminderAlerts(t *testing.T, db *gorm.DB, path, actor, recipient string
 				client.err = errors.New("push unavailable")
 			}
 			delivery := service.NewPushNotificationService(r.PushSubscription, r.Notification, r.Transactor, sender)
+			if mode == "enabled" {
+				testRejectedPushClaims(t, db, delivery, push, client)
+			}
 			for range 2 {
 				require.NoError(t, delivery.Deliver(t.Context(), push))
 			}
 			if mode == "enabled" || mode == "failed" {
 				require.Len(t, client.sent, 1)
-				assert.JSONEq(t, `{"title":"New split reminder","data":{"notification_id":"`+push.ID.String()+`"}}`, string(client.sent[0].Payload))
+				assert.JSONEq(t, `{"title":"New split reminder","data":{"notification_id":"`+push.ID.String()+`","reminder_id":"`+event.ID.String()+`"}}`, string(client.sent[0].Payload))
 			} else {
 				assert.Empty(t, client.sent)
 			}

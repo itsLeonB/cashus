@@ -74,9 +74,10 @@ func testReminderAlerts(t *testing.T, db *gorm.DB, path, actor, recipient string
 		require.NoError(t, db.WithContext(t.Context()).Exec("DROP TABLE allowed_reminders CASCADE").Error)
 		assert.Equal(t, 500, resp.Code, resp.Body.String())
 		assert.Empty(t, tasks.messages)
+		assert.Empty(t, unreadAlerts(t, router, recipient))
 		assert.NotContains(t, reminderRequest(router, "GET", path, "", recipient).Body.String(), "Private details")
 	})
-	t.Run("failed publication leaves committed meal", func(t *testing.T) {
+	t.Run("failed publication leaves committed meal and alert", func(t *testing.T) {
 		attempted := make(chan struct{})
 		q := natsqueue.NewPerCallNATSTaskQueue(func(context.Context) (jetstream.JetStream, func(), error) {
 			close(attempted)
@@ -94,6 +95,10 @@ func testReminderAlerts(t *testing.T, db *gorm.DB, path, actor, recipient string
 		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &sent))
 		item := "/api/v1/split-reminders/" + sent.Data.ID.String()
 		assert.Equal(t, 200, reminderRequest(router, "GET", item, "", recipient).Code)
+		alerts := unreadAlerts(t, router, recipient)
+		require.Len(t, alerts, 1)
+		assert.Equal(t, sent.Data.ID, alerts[0].EntityID)
+		require.Equal(t, 204, reminderRequest(router, "PATCH", "/api/v1/notifications/"+alerts[0].ID.String(), "", recipient).Code)
 		require.Equal(t, 204, reminderRequest(router, "DELETE", item, "", actor).Code)
 	})
 	for _, mode := range []string{"unsubscribed", "enabled", "disabled", "failed"} {
@@ -112,12 +117,19 @@ func testReminderAlerts(t *testing.T, db *gorm.DB, path, actor, recipient string
 			event := tasks.messages[0].(message.SplitReminderCreated)
 			item := "/api/v1/split-reminders/" + event.ID.String()
 			alerts := service.NewNotificationService(r.Notification, nil, nil, nil, nil, tasks)
+			if mode == "unsubscribed" {
+				// Simulate an event queued by the old API before alert creation.
+				require.NoError(t, db.WithContext(t.Context()).Exec("DELETE FROM notifications WHERE entity_id=?", event.ID).Error)
+				require.NoError(t, alerts.HandleSplitReminderCreated(t.Context(), event))
+				require.Len(t, unreadAlerts(t, router, recipient), 1)
+			}
 			var wg sync.WaitGroup
 			for range 4 {
 				wg.Go(func() { assert.NoError(t, alerts.HandleSplitReminderCreated(t.Context(), event)) })
 			}
 			wg.Wait()
-			require.Len(t, tasks.messages, 2)
+			require.Greater(t, len(tasks.messages), 1)
+			queued := len(tasks.messages)
 			push := tasks.messages[1].(message.NotificationCreated)
 			client := &reminderPush{}
 			var sender webpush.Client = client
@@ -131,9 +143,12 @@ func testReminderAlerts(t *testing.T, db *gorm.DB, path, actor, recipient string
 			if mode == "enabled" {
 				testRejectedPushClaims(t, db, delivery, push, client)
 			}
-			for range 2 {
-				require.NoError(t, delivery.Deliver(t.Context(), push))
+			for _, job := range tasks.messages[1:] {
+				require.Equal(t, push, job)
+				wg.Go(func() { assert.NoError(t, delivery.Deliver(t.Context(), push)) })
 			}
+			wg.Wait()
+			require.NoError(t, delivery.Deliver(t.Context(), push))
 			if mode == "enabled" || mode == "failed" {
 				require.Len(t, client.sent, 1)
 				assert.JSONEq(t, `{"title":"New split reminder","data":{"notification_id":"`+push.ID.String()+`","reminder_id":"`+event.ID.String()+`"}}`, string(client.sent[0].Payload))
@@ -162,7 +177,7 @@ func testReminderAlerts(t *testing.T, db *gorm.DB, path, actor, recipient string
 			stale := reminderRequest(router, "GET", item, "", recipient)
 			assert.Equal(t, 404, stale.Code)
 			assert.NotContains(t, stale.Body.String(), "Private details")
-			assert.Len(t, tasks.messages, 2)
+			assert.Len(t, tasks.messages, queued)
 		})
 	}
 }

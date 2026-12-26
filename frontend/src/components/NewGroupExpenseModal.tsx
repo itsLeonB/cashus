@@ -47,8 +47,12 @@ export function NewGroupExpenseModal({
   const defaultCurrency = user?.homeCurrency || "IDR";
   const [description, setDescription] = useState("");
   const [expenseDate, setExpenseDate] = useState(getTodayDateString);
+  const [expenseDateSelected, setExpenseDateSelected] = useState(false);
   useEffect(() => {
-    if (open) setExpenseDate(getTodayDateString());
+    if (open) {
+      setExpenseDate(getTodayDateString());
+      setExpenseDateSelected(false);
+    }
   }, [open]);
   const [currency, setCurrency] = useState<string>(defaultCurrency);
   const [inputType, setInputType] = useState<InputType>("upload");
@@ -94,7 +98,7 @@ export function NewGroupExpenseModal({
       const expense = await createDraft.mutateAsync({
         description: description || "",
         currency,
-        expenseDate,
+        expenseDate: expenseDateSelected ? expenseDate : undefined,
       });
       setExpenseId(expense.id);
 
@@ -214,8 +218,13 @@ export function NewGroupExpenseModal({
               <Label htmlFor="new-expense-date">Expense date</Label>
               <TransactionDateField
                 id="new-expense-date"
+                required
+                disabled={createDraft.isPending}
                 value={expenseDate}
-                onChange={setExpenseDate}
+                onChange={(value) => {
+                  setExpenseDate(value);
+                  setExpenseDateSelected(true);
+                }}
               />
             </div>
 

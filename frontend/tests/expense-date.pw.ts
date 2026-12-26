@@ -4,7 +4,7 @@ import type { GroupExpenseResponse } from "../src/lib/api/types";
 
 const createBody = z.strictObject({ description: z.string().optional(), currency: z.string(), expenseDate: z.iso.date().optional() });
 const updateBody = z.strictObject({ expenseDate: z.iso.date() });
-type ExpenseApi = { expense: GroupExpenseResponse; fail: number; calls: { method: string; body: unknown }[] };
+type ExpenseApi = { expense: GroupExpenseResponse; fail: number; pending?: Promise<void>; calls: { method: string; body: unknown }[] };
 const test = base.extend<{ expenses: ExpenseApi }>({
   expenses: [async ({ context, api: _api }, use) => {
     const profile = { id: "me", name: "Me", avatar: "", isUser: true };
@@ -39,15 +39,17 @@ const test = base.extend<{ expenses: ExpenseApi }>({
       if (method === "POST" && url.pathname === "/api/v1/group-expenses") {
         const data = createBody.parse(body);
         state.calls.push({ method, body });
+        await state.pending;
         if (state.fail) {
           await route.fulfill({ status: state.fail, json: { detail: "Expense could not be created" } }); return;
         }
-        state.expense = { ...state.expense, ...data };
+        state.expense = { ...state.expense, ...data, expenseDate: data.expenseDate ?? state.expense.createdAt.slice(0, 10) };
         await json(state.expense, 201); return;
       }
       if (method === "PUT" && url.pathname === "/api/v1/group-expenses/expense/expense-date") {
         const data = updateBody.parse(body);
         state.calls.push({ method, body });
+        await state.pending;
         if (state.fail) {
           await route.fulfill({ status: state.fail, json: { detail: "Expense date could not be saved" } }); return;
         }
@@ -135,6 +137,93 @@ test("expense date is primary on lists, detail and recent expenses without timez
   await expect(recent.locator("time")).toHaveAttribute("datetime", "2026-07-02");
   await expect(recent.locator("time")).toHaveText("July 2, 2026");
 });
+
+test("untouched new expense date uses the server default across UTC midnight and resets on reopen", async ({ page, servers, expenses }) => {
+  await page.goto(`${servers.absent}expenses`);
+  const newExpense = page.getByRole("button", { name: "New Expense" });
+  await expect(newExpense).toBeVisible();
+  await page.clock.setFixedTime(new Date("2026-07-04T23:59:00Z"));
+  await newExpense.click();
+  const dialog = page.getByRole("dialog", { name: "New Group Expense" });
+  const field = dialog.getByLabel("Expense date", { exact: true });
+  await field.click();
+  await page.getByRole("button", { name: /July 1st, 2026/ }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await newExpense.click();
+  await expect(field).toHaveText("July 4, 2026");
+  // Opening and dismissing the calendar does not select a date.
+  await field.click();
+  await page.keyboard.press("Escape");
+  await page.clock.setFixedTime(new Date("2026-07-05T00:01:00Z"));
+  expenses.expense.createdAt = "2026-07-05T00:01:00Z";
+  await dialog.getByRole("button", { name: "Manual Input" }).click();
+  await dialog.getByRole("button", { name: "Next: Add Participants" }).click();
+  await expect.poll(() => expenses.calls).toEqual([
+    { method: "POST", body: { description: "", currency: "IDR" } },
+  ]);
+});
+
+test("explicitly choosing the preselected today sends that day across UTC midnight", async ({ page, servers, expenses }) => {
+  await page.goto(`${servers.absent}expenses`);
+  await expect(page.getByRole("button", { name: "New Expense" })).toBeVisible();
+  await page.clock.setFixedTime(new Date("2026-07-04T23:59:00Z"));
+  await page.getByRole("button", { name: "New Expense" }).click();
+  const field = page.getByLabel("Expense date", { exact: true });
+  await field.click();
+  await page.getByRole("button", { name: /July 4th, 2026/ }).click();
+  await expect(page.getByRole("grid")).toBeHidden();
+  await page.clock.setFixedTime(new Date("2026-07-05T00:01:00Z"));
+  await page.getByRole("button", { name: "Manual Input" }).click();
+  await page.getByRole("button", { name: "Next: Add Participants" }).click();
+  await expect.poll(() => expenses.calls).toEqual([
+    { method: "POST", body: { description: "", currency: "IDR", expenseDate: "2026-07-04" } },
+  ]);
+});
+
+for (const mode of ["create", "detail"] as const) {
+  test(`${mode}: pending saves disable the open calendar and retain the date after failure`, async ({ page, servers, expenses }) => {
+    await page.goto(`${servers.absent}${mode === "create" ? "expenses" : "expenses/expense"}`);
+    const open = page.getByRole("button", { name: mode === "create" ? "New Expense" : "Edit expense date", exact: true });
+    await expect(open).toBeVisible();
+    await page.clock.setFixedTime(new Date("2026-07-04T00:30:00Z"));
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: mode === "create" ? "New Group Expense" : "Edit expense date" });
+    const field = dialog.getByLabel("Expense date", { exact: true });
+    if (mode === "create") await dialog.getByRole("button", { name: "Manual Input" }).click();
+    await field.click();
+    await page.getByRole("button", { name: /July 1st, 2026/ }).click();
+    await field.click();
+    await expect(page.getByRole("grid")).toBeVisible();
+    let release = () => {};
+    expenses.pending = new Promise<void>(resolve => { release = resolve; });
+    expenses.fail = 422;
+    try {
+      // Native form submission also covers a calendar that is already open.
+      await dialog.locator("form").evaluate(form => {
+        if (!(form instanceof HTMLFormElement)) throw new Error("Expected an expense form");
+        form.requestSubmit();
+      });
+      await expect.poll(() => expenses.calls.length).toBe(1);
+      await expect(field).toBeDisabled();
+      await expect(page.getByRole("button", { name: /July 2nd, 2026/ })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Go to the Previous Month" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Go to the Next Month" })).toBeDisabled();
+      await expect(field).toHaveText("July 1, 2026");
+    } finally {
+      release();
+    }
+    await expect(page.getByRole("status").filter({ hasText: mode === "create" ? "Failed to create expense" : "Could not update expense date" })).toBeVisible();
+    await expect(field).toBeEnabled();
+    await expect(field).toHaveText("July 1, 2026");
+    await page.keyboard.press("Escape");
+    expenses.pending = undefined;
+    expenses.fail = 0;
+    await dialog.getByRole("button", { name: mode === "create" ? "Next: Add Participants" : "Save date" }).click();
+    const method = mode === "create" ? "POST" : "PUT";
+    const body = mode === "create" ? { description: "", currency: "IDR", expenseDate: "2026-07-01" } : { expenseDate: "2026-07-01" };
+    await expect.poll(() => expenses.calls).toEqual([{ method, body }, { method, body }]);
+  });
+}
 
 test.describe("UTC ceiling east of UTC", () => {
   test.use({ timezoneId: "Pacific/Kiritimati" });

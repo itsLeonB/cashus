@@ -925,6 +925,7 @@ export default function ExpenseDetailPage() {
               <Label htmlFor="edit-expense-date">Expense date</Label>
               <TransactionDateField
                 id="edit-expense-date"
+                disabled={updateExpenseDate.isPending}
                 value={editingExpenseDate ?? expense.expenseDate}
                 onChange={setEditingExpenseDate}
               />

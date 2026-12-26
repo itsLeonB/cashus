@@ -42,18 +42,19 @@ func TestExistingHistoryPreservesData(t *testing.T) {
 	d.sql(`INSERT INTO user_profiles(name) VALUES ('Other peer');
  INSERT INTO group_expenses(description,creator_profile_id,total_amount,status,created_at,updated_at)
  SELECT s.label,p.id,10,s.status,'2023-12-31 23:30-02','2024-02-02 00:30+02'
- FROM user_profiles p CROSS JOIN (VALUES ('A','DRAFT'),('B','READY'),('C','CONFIRMED'),('D','CONFIRMED')) s(label,status)
+ FROM user_profiles p CROSS JOIN (VALUES ('A','DRAFT'),('B','READY'),('C','CONFIRMED'),('D','CONFIRMED'),('E','CONFIRMED')) s(label,status)
  WHERE p.name='Existing peer';
  INSERT INTO debt_transactions(lender_profile_id,borrower_profile_id,amount,transfer_method_id,group_expense_id,transaction_date)
- SELECT g.creator_profile_id,p.id,10,m.id,g.id,'2024-01-20'
- FROM group_expenses g,user_profiles p,transfer_methods m
- WHERE g.description='C' AND p.name='Other peer' AND m.name='cash'`)
+ SELECT g.creator_profile_id,p.id,10,m.id,g.id,d.day
+ FROM group_expenses g JOIN (VALUES ('C',DATE '2024-01-20'),('C',DATE '0001-01-01'),('E',DATE '0001-01-01')) d(label,day)
+ ON g.description=d.label CROSS JOIN user_profiles p CROSS JOIN transfer_methods m
+ WHERE p.name='Other peer' AND m.name='cash'`)
 	before := d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied")
 	require.Equal(t, "41", before)
 	output, err := d.cli().CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	require.Equal(t, "2024-01-01,2024-01-01,2024-01-20,2024-02-01", d.sql("SELECT string_agg(expense_date::text, ',' ORDER BY description) FROM group_expenses"))
-	require.Equal(t, "2024-01-20", d.sql("SELECT transaction_date FROM debt_transactions"))
+	require.Equal(t, "2024-01-01,2024-01-01,2024-01-20,2024-02-01,2024-02-01", d.sql("SELECT string_agg(expense_date::text, ',' ORDER BY description) FROM group_expenses"))
+	require.Equal(t, "0001-01-01,0001-01-01,2024-01-20", d.sql("SELECT string_agg(transaction_date::text, ',' ORDER BY transaction_date) FROM debt_transactions"))
 	require.Contains(t, string(output), "version=20260906090000 applied=2")
 	require.Equal(t, "43", d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied"))
 	require.Equal(t, "20260906090000", d.sql("SELECT max(version_id) FROM goose_db_version WHERE is_applied"))

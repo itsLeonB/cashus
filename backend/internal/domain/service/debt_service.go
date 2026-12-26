@@ -301,7 +301,7 @@ func (ds *debtServiceImpl) ProcessConfirmedGroupExpense(ctx context.Context, gro
 		return err
 	}
 
-	debtTransactions := mapper.GroupExpenseToDebtTransactions(groupExpense, transferMethod.ID, groupExpense.ExpenseDate)
+	debtTransactions := mapper.GroupExpenseToDebtTransactions(groupExpense, transferMethod.ID)
 
 	if _, err = ds.debtTransactionRepository.InsertMany(ctx, debtTransactions); err != nil {
 		return err

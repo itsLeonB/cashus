@@ -2,6 +2,8 @@ import { sortByCreatedAtAsc } from "../utils";
 import { apiClient } from "./client";
 import {
   GroupExpenseResponse,
+  CreateGroupExpenseRequest,
+  UpdateExpenseDateRequest,
   NewExpenseItemRequest,
   NewOtherFeeRequest,
   ExpenseBillResponse,
@@ -37,9 +39,12 @@ export const groupExpensesApi = {
     };
   },
 
-  createDraft(data: { description: string; currency: string }) {
+  createDraft(data: CreateGroupExpenseRequest) {
     return apiClient.post<GroupExpenseResponse>("/group-expenses", data);
   },
+
+  updateExpenseDate: (expenseId: string, data: UpdateExpenseDateRequest) =>
+    apiClient.put<void>(`/group-expenses/${expenseId}/expense-date`, data),
 
   uploadBill: (expenseId: string, file: File) => {
     const formData = new FormData();

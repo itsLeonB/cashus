@@ -23,7 +23,7 @@ import { profilesApi } from "@/lib/api/profiles";
 import { queryKeys } from "@/lib/queryKeys";
 import { notificationApi } from "@/lib/api/notifications";
 import { planApi } from "@/lib/api/plan";
-import type { ApiError, FriendDetailsResponse, SplitReminder } from "@/lib/api/types";
+import type { ApiError, FriendDetailsResponse, SplitReminder, UpdateExpenseDateRequest } from "@/lib/api/types";
 import { splitRemindersApi, type SendSplitReminder } from "@/lib/api/split-reminders";
 import { toast } from "@/hooks/use-toast";
 import { getApiErrorMessage } from "@/lib/api/errors";
@@ -340,6 +340,23 @@ export function useCreateDraftExpense() {
       queryClient.invalidateQueries({ queryKey: queryKeys.groupExpenses.all });
       queryClient.invalidateQueries({
         queryKey: queryKeys.groupExpenses.recent,
+      });
+    },
+  });
+}
+
+export function useUpdateExpenseDate(expenseId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: UpdateExpenseDateRequest) =>
+      groupExpensesApi.updateExpenseDate(expenseId, data),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.groupExpenses.all }),
+    onError: (error: ApiError) => {
+      toast({
+        title: "Could not update expense date",
+        description: getApiErrorMessage(error),
+        variant: "destructive",
       });
     },
   });

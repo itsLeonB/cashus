@@ -18,7 +18,7 @@ import {
 import { Link } from "react-router-dom";
 import { NewGroupExpenseModal } from "@/components/NewGroupExpenseModal";
 import type { GroupExpenseResponse } from "@/lib/api/types";
-import { formatCurrency } from "@/lib/utils";
+import { formatCalendarDate, formatCurrency } from "@/lib/utils";
 
 type OwnershipType = "OWNED" | "PARTICIPATING";
 
@@ -60,9 +60,9 @@ function ExpenseCard({ expense, ownership }: Readonly<ExpenseCardProps>) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <Calendar className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-                  {expense.status === "CONFIRMED"
-                    ? `Confirmed ${formatDate(expense.updatedAt)}`
-                    : formatDate(expense.createdAt)}
+                  <time dateTime={expense.expenseDate}>
+                    {formatCalendarDate(expense.expenseDate)}
+                  </time>
                 </span>
                 <span className="flex items-center gap-1">
                   <Users className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
@@ -73,6 +73,11 @@ function ExpenseCard({ expense, ownership }: Readonly<ExpenseCardProps>) {
                   {expense.items?.length || 0} items
                 </span>
               </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                {expense.status === "CONFIRMED"
+                  ? `Confirmed ${formatDate(expense.updatedAt)}`
+                  : `Created ${formatDate(expense.createdAt)}`}
+              </p>
               {isParticipating && expense?.creator?.name && (
                 <p className="text-xs text-muted-foreground mt-1">
                   Created by {expense.creator.name}

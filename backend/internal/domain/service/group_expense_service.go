@@ -141,9 +141,7 @@ func (ges *groupExpenseServiceImpl) UpdateExpenseDate(ctx context.Context, profi
 		if err != nil {
 			return err
 		}
-		expense.ExpenseDate = date
-		_, err = ges.expenseRepo.Update(ctx, expense)
-		return err
+		return ges.expenseRepo.UpdateExpenseDate(ctx, expense.ID, date)
 	})
 }
 

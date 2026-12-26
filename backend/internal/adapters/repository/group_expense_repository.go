@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/appconstant"
@@ -48,6 +49,18 @@ func (ger *groupExpenseRepositoryGorm) Update(ctx context.Context, model expense
 	}
 
 	return model, nil
+}
+
+func (ger *groupExpenseRepositoryGorm) UpdateExpenseDate(ctx context.Context, id uuid.UUID, date time.Time) error {
+	db, err := ger.GetGormInstance(ctx)
+	if err != nil {
+		return err
+	}
+	if err := db.Model(&expenses.GroupExpense{}).Where("id = ?", id).
+		Update("expense_date", date).Error; err != nil {
+		return ungerr.Wrap(err, "update expense date")
+	}
+	return nil
 }
 
 func (ger *groupExpenseRepositoryGorm) SyncParticipants(ctx context.Context, groupExpenseID uuid.UUID, participants []expenses.ExpenseParticipant) error {

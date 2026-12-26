@@ -31,6 +31,16 @@ func TestGroupExpenseDateHTTPPostgres(t *testing.T) {
 	path := base + "/" + id
 	require.NoError(t, db.Exec("UPDATE group_expenses SET status='READY' WHERE id=?", id).Error)
 	require.NoError(t, db.Exec("INSERT INTO group_expense_participants(group_expense_id,participant_profile_id,share_amount) VALUES (?,?,1)", id, participant).Error)
+	item := uuid.NewString()
+	require.NoError(t, db.Exec("INSERT INTO group_expense_items(id,group_expense_id,name,amount,quantity) VALUES (?,?,'Lunch',10,1)", item, id).Error)
+	require.NoError(t, db.Exec("INSERT INTO group_expense_item_participants(expense_item_id,profile_id,allocated_amount) VALUES (?,?,10)", item, participant).Error)
+	// Reject even no-op association upserts during a date-only edit.
+	require.NoError(t, db.Exec(`CREATE FUNCTION reject_date_edit_item_write() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'date edit must not write items'; END $$`).Error)
+	for _, table := range []string{"group_expense_items", "group_expense_item_participants"} {
+		require.NoError(t, db.Exec("CREATE TRIGGER reject_date_edit_item_write BEFORE INSERT OR UPDATE OR DELETE ON "+table+
+			" FOR EACH STATEMENT EXECUTE FUNCTION reject_date_edit_item_write()").Error)
+	}
 	const update = `{"expenseDate":"2024-02-29"}`
 	require.Equal(t, 404, reminderRequest(router, "PUT", path+"/expense-date", update, participant).Code)
 	require.Equal(t, 404, reminderRequest(router, "PUT", base+"/"+uuid.NewString()+"/expense-date", update, creator).Code)

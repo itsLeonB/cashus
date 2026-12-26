@@ -76,8 +76,8 @@ function FriendDetailPageContent() {
     );
   }
 
-  if (reminderPage && isError) return <p role="alert">Could not load friendship.</p>;
-  if (reminderPage) return <FriendSplitReminders key={`${friendId}:${user?.id}`} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} page />;
+  if (reminderPage && isError && (error.status === 401 || error.status === 403)) return <p role="alert">Could not load friendship.</p>;
+  if (reminderPage) return <FriendSplitReminders key={`${friendId}:${user?.id}`} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} friendshipError={isError} page />;
 
   return (
     <div className="space-y-6 animate-fade-up">

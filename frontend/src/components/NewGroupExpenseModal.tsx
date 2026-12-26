@@ -1,14 +1,4 @@
-import { useState, type FormEventHandler } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { useCreateDraftExpense } from "@/hooks/useApi";
+import { useEffect, useState, type FormEventHandler } from "react";
 import {
   Loader2,
   Camera,
@@ -19,15 +9,27 @@ import {
   Users,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useCreateDraftExpense } from "@/hooks/useApi";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
+import { useUploadPermission } from "@/hooks/useUploadPermission";
+import { getApiErrorMessage } from "@/lib/api/errors";
+import { TransactionDateField } from "@/components/TransactionDateField";
+import { getTodayDateString } from "@/lib/validations/transaction";
 import { ParticipantSelector } from "./ParticipantSelector";
 import { ImageUploadArea } from "./ImageUploadArea";
 import { CurrencySelect } from "./CurrencySelect";
-import { useUploadPermission } from "@/hooks/useUploadPermission";
 import { UploadLimitInfo } from "./UploadLimitInfo";
-import { getApiErrorMessage } from "@/lib/api/errors";
 
 type InputType = "upload" | "manual";
 type Step = "details" | "upload" | "participants";
@@ -44,6 +46,14 @@ export function NewGroupExpenseModal({
   const { user } = useAuth();
   const defaultCurrency = user?.homeCurrency || "IDR";
   const [description, setDescription] = useState("");
+  const [expenseDate, setExpenseDate] = useState(getTodayDateString);
+  const [expenseDateSelected, setExpenseDateSelected] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setExpenseDate(getTodayDateString());
+      setExpenseDateSelected(false);
+    }
+  }, [open]);
   const [currency, setCurrency] = useState<string>(defaultCurrency);
   const [inputType, setInputType] = useState<InputType>("upload");
   const [step, setStep] = useState<Step>("details");
@@ -88,6 +98,7 @@ export function NewGroupExpenseModal({
       const expense = await createDraft.mutateAsync({
         description: description || "",
         currency,
+        expenseDate: expenseDateSelected ? expenseDate : undefined,
       });
       setExpenseId(expense.id);
 
@@ -200,6 +211,20 @@ export function NewGroupExpenseModal({
                 id="currency"
                 value={currency}
                 onChange={setCurrency}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="new-expense-date">Expense date</Label>
+              <TransactionDateField
+                id="new-expense-date"
+                required
+                disabled={createDraft.isPending}
+                value={expenseDate}
+                onChange={(value) => {
+                  setExpenseDate(value);
+                  setExpenseDateSelected(true);
+                }}
               />
             </div>
 

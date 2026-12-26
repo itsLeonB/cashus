@@ -153,6 +153,8 @@ export type SimpleProfile = components["schemas"]["SimpleProfile"];
 // old `T[]`/`T[]?`, so call sites needed a couple of null-safety tweaks (see
 // the CASH-21 report).
 export type GroupExpenseResponse = components["schemas"]["GroupExpenseResponse"];
+export type CreateGroupExpenseRequest = components["schemas"]["CreateGroupExpenseDraftInputBody"];
+export type UpdateExpenseDateRequest = components["schemas"]["UpdateGroupExpenseDateInputBody"];
 
 export const statusDisplay = {
   DRAFT: "Draft",

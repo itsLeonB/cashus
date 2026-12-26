@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { useRecentExpenses } from "@/hooks/useApi";
 import { Link } from "react-router-dom";
 import { statusDisplay } from "@/lib/api/types";
-import { cn } from "@/lib/utils";
+import { cn, formatCalendarDate } from "@/lib/utils";
 const RecentExpenses = () => {
   const { data, isLoading } = useRecentExpenses();
 
@@ -50,6 +50,9 @@ const RecentExpenses = () => {
               <p className="text-sm font-medium line-clamp-2 sm:truncate">
                 {expense.description}
               </p>
+              <time dateTime={expense.expenseDate} className="block text-xs text-muted-foreground">
+                {formatCalendarDate(expense.expenseDate)}
+              </time>
               {expense.description && expense.creator.name && (
                 <p className="text-xs text-muted-foreground truncate">
                   by {expense.creator.isUser ? "You" : expense.creator.name}

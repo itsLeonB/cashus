@@ -67,7 +67,8 @@ func reminderFinancialState(t *testing.T, router *gin.Engine, actor string) map[
 	return state
 }
 
-func TestSplitRemindersHTTPPostgres(t *testing.T) {
+func newFinanceTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	dsn := os.Getenv("SPLIT_REMINDER_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set SPLIT_REMINDER_TEST_DSN to run real Postgres HTTP tests")
@@ -94,6 +95,11 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = migrations.Run(t.Context())
 	require.NoError(t, err)
+	return db
+}
+
+func TestSplitRemindersHTTPPostgres(t *testing.T) {
+	db := newFinanceTestDB(t)
 	t.Run("concurrent linking", func(t *testing.T) { testReminderConcurrentLinking(t, db) })
 	t.Run("slug linking", func(t *testing.T) { testReminderSlugLinking(t, db) })
 	const actor = "11111111-1111-4111-8111-111111111111"

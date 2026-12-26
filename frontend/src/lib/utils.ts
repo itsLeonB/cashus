@@ -13,6 +13,15 @@ export const sortByCreatedAtAsc = <T extends { createdAt: string }>(
   );
 };
 
+// Date-only API values must keep the same calendar day in every time zone.
+export const formatCalendarDate = (value: string) =>
+  new Date(value).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
 export const formatCurrency = (amount: number | string, currency = "IDR") => {
   const numberFormat = new Intl.NumberFormat("en-US", {
     style: "currency",

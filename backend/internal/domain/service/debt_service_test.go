@@ -515,7 +515,7 @@ func newProcessConfirmedGroupExpenseTestService(t *testing.T) (*debtServiceImpl,
 	return ds, deps
 }
 
-func TestProcessConfirmedGroupExpense_InsertsDebtTransactionsWithNonZeroTransactionDate(t *testing.T) {
+func TestProcessConfirmedGroupExpense_InheritsExpenseDate(t *testing.T) {
 	ds, deps := newProcessConfirmedGroupExpenseTestService(t)
 
 	payerID := uuid.New()
@@ -529,6 +529,7 @@ func TestProcessConfirmedGroupExpense_InsertsDebtTransactionsWithNonZeroTransact
 		PayerProfileID: uuid.NullUUID{UUID: payerID, Valid: true},
 		Currency:       "USD",
 		Description:    "Lunch",
+		ExpenseDate:    time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC),
 		Participants: []expenses.ExpenseParticipant{
 			{
 				ParticipantProfileID: participantID,
@@ -547,13 +548,7 @@ func TestProcessConfirmedGroupExpense_InsertsDebtTransactionsWithNonZeroTransact
 				return false
 			}
 			tx := txs[0]
-			// The bug (CASH-8): TransactionDate left at its Go zero value because
-			// GroupExpenseToDebtTransactions never set it. Guard against regressing
-			// back to that zero value, and against it drifting from today's UTC
-			// calendar date (mirrors resolveTransactionDate's "now" convention used
-			// by RecordNewTransaction/RecordRepayment).
-			return !tx.TransactionDate.IsZero() &&
-				tx.TransactionDate.Equal(truncateToDate(time.Now().UTC())) &&
+			return tx.TransactionDate.Equal(groupExpense.ExpenseDate) &&
 				tx.LenderProfileID == payerID &&
 				tx.BorrowerProfileID == participantID
 		})).
@@ -565,7 +560,7 @@ func TestProcessConfirmedGroupExpense_InsertsDebtTransactionsWithNonZeroTransact
 				Amount:            decimal.NewFromInt(25),
 				Currency:          "USD",
 				TransferMethodID:  transferMethod.ID,
-				TransactionDate:   truncateToDate(time.Now().UTC()),
+				TransactionDate:   groupExpense.ExpenseDate,
 			},
 		}, nil)
 

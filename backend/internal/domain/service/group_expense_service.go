@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/google/uuid"
@@ -76,10 +77,30 @@ func NewGroupExpenseService(
 	}
 }
 
+func parseExpenseDate(raw string, now time.Time) (time.Time, error) {
+	day, err := time.Parse(time.DateOnly, raw)
+	if err != nil || day.Year() == 0 {
+		return time.Time{}, ungerr.ValidationError("expenseDate must be a valid date in YYYY-MM-DD format")
+	}
+	if day.After(now) {
+		return time.Time{}, ungerr.ValidationError("expenseDate cannot be later than today")
+	}
+	return day, nil
+}
+
 func (ges *groupExpenseServiceImpl) CreateDraft(ctx context.Context, req dto.NewDraftRequest) (dto.GroupExpenseResponse, error) {
 	ctx, span := otel.Tracer.Start(ctx, "GroupExpenseService.CreateDraft")
 	defer span.End()
 
+	now := time.Now().UTC()
+	date := truncateToDate(now)
+	if req.ExpenseDate != "" {
+		parsed, err := parseExpenseDate(req.ExpenseDate, now)
+		if err != nil {
+			return dto.GroupExpenseResponse{}, err
+		}
+		date = parsed
+	}
 	profile, err := ges.profileSvc.GetEntityByID(ctx, req.UserProfileID)
 	if err != nil {
 		return dto.GroupExpenseResponse{}, err
@@ -91,6 +112,8 @@ func (ges *groupExpenseServiceImpl) CreateDraft(ctx context.Context, req dto.New
 	}
 
 	newDraftExpense := expenses.GroupExpense{
+		BaseEntity:       crud.BaseEntity{CreatedAt: now},
+		ExpenseDate:      date,
 		CreatorProfileID: req.UserProfileID,
 		Description:      req.Description,
 		Status:           expenses.DraftExpense,
@@ -103,6 +126,23 @@ func (ges *groupExpenseServiceImpl) CreateDraft(ctx context.Context, req dto.New
 	}
 
 	return mapper.GroupExpenseToResponse(insertedDraftExpense, req.UserProfileID, "", false), nil
+}
+
+func (ges *groupExpenseServiceImpl) UpdateExpenseDate(ctx context.Context, profileID, id uuid.UUID, raw string) error {
+	date, err := parseExpenseDate(raw, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if profileID == uuid.Nil || id == uuid.Nil {
+		return ungerr.NotFoundError("expense not found")
+	}
+	return ges.transactor.WithinTransaction(ctx, func(ctx context.Context) error {
+		expense, err := ges.GetUnconfirmedForUpdate(ctx, profileID, id)
+		if err != nil {
+			return err
+		}
+		return ges.expenseRepo.UpdateExpenseDate(ctx, expense.ID, date)
+	})
 }
 
 func (ges *groupExpenseServiceImpl) GetAll(ctx context.Context, userProfileID uuid.UUID, ownership expenses.ExpenseOwnership, status expenses.ExpenseStatus) ([]dto.GroupExpenseResponse, error) {

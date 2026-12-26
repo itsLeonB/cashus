@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/appconstant"
@@ -48,6 +49,18 @@ func (ger *groupExpenseRepositoryGorm) Update(ctx context.Context, model expense
 	}
 
 	return model, nil
+}
+
+func (ger *groupExpenseRepositoryGorm) UpdateExpenseDate(ctx context.Context, id uuid.UUID, date time.Time) error {
+	db, err := ger.GetGormInstance(ctx)
+	if err != nil {
+		return err
+	}
+	if err := db.Model(&expenses.GroupExpense{}).Where("id = ?", id).
+		Update("expense_date", date).Error; err != nil {
+		return ungerr.Wrap(err, "update expense date")
+	}
+	return nil
 }
 
 func (ger *groupExpenseRepositoryGorm) SyncParticipants(ctx context.Context, groupExpenseID uuid.UUID, participants []expenses.ExpenseParticipant) error {
@@ -242,7 +255,7 @@ func (ger *groupExpenseRepositoryGorm) FindAllByOwnership(ctx context.Context, p
 		}
 	}
 
-	query = query.Order("updated_at DESC")
+	query = query.Order(expenseOrder)
 
 	if limit > 0 {
 		query = query.Limit(limit)
@@ -269,7 +282,7 @@ func (ger *groupExpenseRepositoryGorm) FindRecentByProfileID(ctx context.Context
 
 	query := db.Preload("Creator").
 		Where("creator_profile_id = ? OR id IN (SELECT group_expense_id FROM group_expense_participants WHERE participant_profile_id = ?)", profileID, profileID).
-		Order("updated_at DESC")
+		Order(expenseOrder)
 
 	if limit > 0 {
 		query = query.Limit(limit)
@@ -282,3 +295,5 @@ func (ger *groupExpenseRepositoryGorm) FindRecentByProfileID(ctx context.Context
 
 	return groupExpenses, nil
 }
+
+const expenseOrder = "group_expenses.expense_date DESC, group_expenses.created_at DESC, group_expenses.id DESC"

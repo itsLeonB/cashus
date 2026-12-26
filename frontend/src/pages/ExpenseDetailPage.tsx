@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   useGroupExpense,
+  useUpdateExpenseDate,
   useConfirmGroupExpense,
   useDeleteGroupExpense,
   useTriggerBillParsing,
@@ -19,6 +20,8 @@ import { ImageUploadArea } from "@/components/ImageUploadArea";
 import { useUploadPermission } from "@/hooks/useUploadPermission";
 import { UploadLimitInfo } from "@/components/UploadLimitInfo";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { TransactionDateField } from "@/components/TransactionDateField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -57,7 +60,7 @@ import {
   UserPlus,
   Download,
 } from "lucide-react";
-import { formatCurrency } from "@/lib/utils";
+import { formatCalendarDate, formatCurrency } from "@/lib/utils";
 import { statusDisplay } from "@/lib/api";
 import { shareExpensePdf } from "@/utils/exportExpensePdf";
 import type {
@@ -136,6 +139,8 @@ export default function ExpenseDetailPage() {
       setRefetchInterval(false);
     }
   }, [expense?.billExists, expense?.bill?.status]);
+  const updateExpenseDate = useUpdateExpenseDate(expenseId);
+  const [editingExpenseDate, setEditingExpenseDate] = useState<string | null>(null);
   const confirmExpense = useConfirmGroupExpense(expenseId);
   const deleteExpense = useDeleteGroupExpense();
   const triggerBillParsing = useTriggerBillParsing(expenseId || "");
@@ -587,13 +592,29 @@ export default function ExpenseDetailPage() {
               <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <Calendar className="h-4 w-4" />
-                  {formatDate(expense.createdAt)}
+                  <time dateTime={expense.expenseDate}>
+                    {formatCalendarDate(expense.expenseDate)}
+                  </time>
+                  {canEdit && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Edit expense date"
+                      onClick={() => setEditingExpenseDate(expense.expenseDate)}
+                    >
+                      <Pencil data-icon="inline-start" />
+                      Edit date
+                    </Button>
+                  )}
                 </span>
                 <span className="flex items-center gap-1">
                   <Users className="h-4 w-4" />
                   {expense.participants?.length || 0} participants
                 </span>
               </div>
+              <p className="text-xs text-muted-foreground mt-2">
+                Created {formatDate(expense.createdAt)}
+              </p>
             </div>
             <div className="flex flex-col items-end gap-2">
               <p className="text-3xl font-bold tabular-nums">
@@ -876,6 +897,51 @@ export default function ExpenseDetailPage() {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog
+        open={canEdit && editingExpenseDate !== null}
+        onOpenChange={(open) => {
+          if (!open && !updateExpenseDate.isPending) setEditingExpenseDate(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit expense date</DialogTitle>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!canEdit || editingExpenseDate === null || updateExpenseDate.isPending) return;
+              try {
+                await updateExpenseDate.mutateAsync({ expenseDate: editingExpenseDate });
+                setEditingExpenseDate(null);
+              } catch {
+                // The mutation shows the error; retain the selected date for retry.
+              }
+            }}
+          >
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="edit-expense-date">Expense date</Label>
+              <TransactionDateField
+                id="edit-expense-date"
+                disabled={updateExpenseDate.isPending}
+                value={editingExpenseDate ?? expense.expenseDate}
+                onChange={setEditingExpenseDate}
+              />
+            </div>
+            <div className="flex gap-2 justify-end">
+              <Button type="button" variant="outline" disabled={updateExpenseDate.isPending} onClick={() => setEditingExpenseDate(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={updateExpenseDate.isPending}>
+                {updateExpenseDate.isPending && <Loader2 className="animate-spin" data-icon="inline-start" />}
+                Save date
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Item Modal */}
       <ExpenseItemModal

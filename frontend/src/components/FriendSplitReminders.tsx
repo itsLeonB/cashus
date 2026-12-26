@@ -29,7 +29,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
     <Link to={`${base}/reminders`} aria-label={reminders.isSuccess ? `Reminders, ${count} received open` : "Reminders, count unavailable"} data-reminder-inbox>
       <Inbox aria-hidden="true" />
       <span className="hidden @min-[36rem]:inline">Reminders</span>
-      {count > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-destructive px-1.5 text-xs text-destructive-foreground @min-[36rem]:static @min-[36rem]:ml-1">{count}</span>}
+      {count > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 size-2 rounded-full bg-destructive" />}
     </Link>
   </Button>;
   return <div className="space-y-6">

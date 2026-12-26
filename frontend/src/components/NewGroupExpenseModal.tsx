@@ -1,4 +1,4 @@
-import { useState, type FormEventHandler } from "react";
+import { useEffect, useState, type FormEventHandler } from "react";
 import {
   Dialog,
   DialogContent,
@@ -28,6 +28,8 @@ import { CurrencySelect } from "./CurrencySelect";
 import { useUploadPermission } from "@/hooks/useUploadPermission";
 import { UploadLimitInfo } from "./UploadLimitInfo";
 import { getApiErrorMessage } from "@/lib/api/errors";
+import { TransactionDateField } from "@/components/TransactionDateField";
+import { getTodayDateString } from "@/lib/validations/transaction";
 
 type InputType = "upload" | "manual";
 type Step = "details" | "upload" | "participants";
@@ -44,6 +46,10 @@ export function NewGroupExpenseModal({
   const { user } = useAuth();
   const defaultCurrency = user?.homeCurrency || "IDR";
   const [description, setDescription] = useState("");
+  const [expenseDate, setExpenseDate] = useState(getTodayDateString);
+  useEffect(() => {
+    if (open) setExpenseDate(getTodayDateString());
+  }, [open]);
   const [currency, setCurrency] = useState<string>(defaultCurrency);
   const [inputType, setInputType] = useState<InputType>("upload");
   const [step, setStep] = useState<Step>("details");
@@ -88,6 +94,7 @@ export function NewGroupExpenseModal({
       const expense = await createDraft.mutateAsync({
         description: description || "",
         currency,
+        expenseDate,
       });
       setExpenseId(expense.id);
 
@@ -200,6 +207,15 @@ export function NewGroupExpenseModal({
                 id="currency"
                 value={currency}
                 onChange={setCurrency}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="new-expense-date">Expense date</Label>
+              <TransactionDateField
+                id="new-expense-date"
+                value={expenseDate}
+                onChange={setExpenseDate}
               />
             </div>
 

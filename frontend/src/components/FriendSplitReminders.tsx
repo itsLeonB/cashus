@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Inbox } from "lucide-react";
 import {
@@ -10,7 +10,29 @@ import { SplitReminderForm } from "@/components/SplitReminderForm";
 import { SavedReminderMessage } from "@/components/SavedReminderMessage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { NewGroupExpenseModal } from "@/components/NewGroupExpenseModal";
+import { formatTransactionDateValue } from "@/lib/validations/transaction";
 import { getApiErrorMessage } from "@/lib/api/errors";
+import type { SplitReminder } from "@/lib/api/types";
+
+function AddBillButton({ reminder, disabled, checkAccess }: Readonly<{
+  reminder: SplitReminder;
+  disabled: boolean;
+  checkAccess: () => Promise<boolean>;
+}>) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button className="mr-2" disabled={disabled} onClick={async () => {
+      if (await checkAccess()) setOpen(true);
+    }}>Add bill</Button>
+    {open && <NewGroupExpenseModal open onOpenChange={setOpen} prefill={{
+      description: reminder.description,
+      expenseDate: reminder.mealDate ? formatTransactionDateValue(new Date(reminder.mealDate)) : undefined,
+      payerId: reminder.recipientProfileId,
+      friendId: reminder.senderProfileId,
+    }} />}
+  </>;
+}
 
 export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous, page = false, profileId = "" }: Readonly<{
   friendshipId: string; friendProfileId: string; anonymous: boolean; page?: boolean; profileId?: string;
@@ -52,6 +74,14 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
           <p className="break-words">{reminder.description}</p>
           {reminder.mealDate && <p>Meal date: <time dateTime={reminder.mealDate}>{new Date(reminder.mealDate).toLocaleDateString()}</time></p>}
           {anonymous && <SavedReminderMessage reminder={reminder} />}
+          {!anonymous && profileId && reminders.isFetchedAfterMount && reminder.recipientProfileId === profileId &&
+            reminder.senderProfileId === friendProfileId && reminder.friendshipId === friendshipId && (
+            <AddBillButton reminder={reminder} disabled={reminders.fetchStatus !== "idle" || remove.isPending}
+              checkAccess={async () => {
+                const fresh = await reminders.refetch();
+                return fresh.isSuccess && fresh.fetchStatus === "idle" && fresh.data.some(item => item.id === reminder.id);
+              }} />
+          )}
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="outline" aria-disabled={remove.isPending} onClick={(event) => { if (remove.isPending) event.preventDefault(); }}>Mark as done</Button>

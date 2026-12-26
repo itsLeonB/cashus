@@ -390,6 +390,7 @@ test("anonymous friends save privately before sharing and reload their list", as
   const saved = page.getByRole("listitem").filter({ hasText: "lunch at Sora" });
   await expect(saved).toContainText("Private · Only you can see this reminder");
   await expect(saved.locator("time")).toHaveText("7/4/2026");
+  await expect(page.getByRole("button", { name: "Add bill" })).toHaveCount(0);
   await expect(saved.getByRole("button", { name: "Preview message" })).toBeVisible();
   await back(page);
   await expect(page.locator("[data-reminder-inbox]")).toBeFocused();

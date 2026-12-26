@@ -76,6 +76,7 @@ function FriendDetailPageContent() {
     );
   }
 
+  if (reminderPage && isError) return <p role="alert">Could not load friendship.</p>;
   if (reminderPage) return <FriendSplitReminders key={friendId} friendshipId={friendId} friendProfileId={friendship.friend.profileId} anonymous={friendship.friend.type === "ANON"} profileId={user?.id} page />;
 
   return (

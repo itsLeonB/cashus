@@ -1,15 +1,5 @@
 import { useEffect, useState, type FormEventHandler } from "react";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { useCreateDraftExpense } from "@/hooks/useApi";
-import {
   Loader2,
   Camera,
   PenLine,
@@ -19,17 +9,27 @@ import {
   Users,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useCreateDraftExpense } from "@/hooks/useApi";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { ParticipantSelector } from "./ParticipantSelector";
-import { ImageUploadArea } from "./ImageUploadArea";
-import { CurrencySelect } from "./CurrencySelect";
 import { useUploadPermission } from "@/hooks/useUploadPermission";
-import { UploadLimitInfo } from "./UploadLimitInfo";
 import { getApiErrorMessage } from "@/lib/api/errors";
 import { TransactionDateField } from "@/components/TransactionDateField";
 import { getTodayDateString } from "@/lib/validations/transaction";
+import { ParticipantSelector } from "./ParticipantSelector";
+import { ImageUploadArea } from "./ImageUploadArea";
+import { CurrencySelect } from "./CurrencySelect";
+import { UploadLimitInfo } from "./UploadLimitInfo";
 
 type InputType = "upload" | "manual";
 type Step = "details" | "upload" | "participants";

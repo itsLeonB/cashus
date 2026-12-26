@@ -25,9 +25,9 @@ const test = base.extend<{ expenses: ExpenseApi }>({
       const method = request.method();
       const json = (data: unknown, status = 200) => route.fulfill({ status, json: { data } });
       if (method === "GET") {
-        if (url.pathname.endsWith("/fee-calculation-methods")) { await json([]); return; }
-        if (url.pathname.endsWith("/expense")) { await json(state.expense); return; }
-        if (url.pathname.endsWith("/recent")) { await json([state.expense]); return; }
+        if (url.pathname === "/api/v1/group-expenses/fee-calculation-methods") { await json([]); return; }
+        if (url.pathname === "/api/v1/group-expenses/expense") { await json(state.expense); return; }
+        if (url.pathname === "/api/v1/group-expenses/recent") { await json([state.expense]); return; }
         if (url.pathname === "/api/v1/group-expenses") {
           const status = url.searchParams.get("status");
           const ownership = url.searchParams.get("ownership");

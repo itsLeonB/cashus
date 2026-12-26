@@ -43,13 +43,10 @@ export const parseTransactionDateValue = (value: string): Date => new Date(value
 // Inverse of parseTransactionDateValue: reads a Date's calendar components
 // back into a "YYYY-MM-DD" string. Used for the Calendar's onSelect and for
 // comparing a grid cell's day against getTodayDateString() to disable
-// future dates. Callers only ever pass this the TZDate instances the
-// `timeZone="UTC"`-anchored Calendar itself constructs for its cells (never
-// a plain local Date) — react-day-picker's TZDate overrides getFullYear/
-// getMonth/getDate to read that UTC wall clock instead of the system
-// timezone, so these plain local-style getters come back UTC-correct.
+// future dates. Calendar cells use TZDate's UTC getters; a reminder's
+// plain Date uses the viewer's local calendar day.
 export const formatTransactionDateValue = (date: Date): string => {
-  const year = date.getFullYear();
+  const year = String(date.getFullYear()).padStart(4, "0");
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
@@ -60,7 +57,10 @@ export const formatTransactionDateValue = (date: Date): string => {
 // JS Date otherwise silently rolls over (to March 2) instead of producing NaN.
 const isValidCalendarDate = (value: string) => {
   const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
+  if (year < 1) return false;
+  // The numeric Date constructor maps years 0–99 to 1900–1999.
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
   return (
     date.getFullYear() === year &&
     date.getMonth() === month - 1 &&

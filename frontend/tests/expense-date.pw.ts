@@ -4,7 +4,7 @@ import type { GroupExpenseResponse } from "../src/lib/api/types";
 
 const createBody = z.strictObject({ description: z.string().optional(), currency: z.string(), expenseDate: z.iso.date().optional() });
 const updateBody = z.strictObject({ expenseDate: z.iso.date() });
-type ExpenseApi = { expense: GroupExpenseResponse; fail: number; failSync?: boolean; pending?: Promise<void>; calls: { method: string; body: unknown }[] };
+type ExpenseApi = { expense: GroupExpenseResponse; fail: number; loseResponse?: boolean; failSync?: boolean; pendingSync?: Promise<void>; pending?: Promise<void>; calls: { method: string; body: unknown }[] };
 const test = base.extend<{ expenses: ExpenseApi }>({
   expenses: [async ({ context, api: _api }, use) => {
     const profile = { id: "me", name: "Me", avatar: "", isUser: true };
@@ -55,6 +55,7 @@ const test = base.extend<{ expenses: ExpenseApi }>({
           await route.fulfill({ status: state.fail, json: { detail: "Expense could not be created" } }); return;
         }
         state.expense = { ...state.expense, ...data, expenseDate: data.expenseDate ?? state.expense.createdAt.slice(0, 10) };
+        if (state.loseResponse) return route.abort("connectionreset");
         await json(state.expense, 201); return;
       }
       if (method === "PUT" && url.pathname === "/api/v1/group-expenses/expense/expense-date") {
@@ -75,11 +76,12 @@ const test = base.extend<{ expenses: ExpenseApi }>({
       if (method === "PUT" && url.pathname === "/api/v1/group-expenses/expense/participants") {
         const data = z.strictObject({ participantProfileIds: z.array(z.string()), payerProfileId: z.string(), proxyByProfileIds: z.strictObject({}) }).parse(body);
         state.calls.push({ method, body });
+        await state.pendingSync;
         if (state.failSync) {
           await route.fulfill({ status: 422, json: { detail: "Invalid participants" } }); return;
         }
         const profiles = [profile, { id: "friend", name: "Test Friend", avatar: "", isUser: false }];
-        const selected = profiles.filter(person => data.participantProfileIds.includes(person.id));
+        const selected = profiles.filter(person => person.id === profile.id || data.participantProfileIds.includes(person.id));
         const payer = selected.find(person => person.id === data.payerProfileId);
         if (!payer) throw new Error("Missing payer");
         state.expense.payer = payer;
@@ -114,6 +116,7 @@ test("only the recipient can start a bill, and a stale reminder cannot prefill i
   await expect(dialog.getByLabel("Description (optional)")).toHaveValue("Dinner");
   await expect(dialog.getByLabel("Expense date")).toHaveText("July 4, 2026");
   await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
   await page.route("**/friendships/friendship/split-reminders", route => route.fulfill({ json: { data: [] } }));
   await add.click();
   await expect(page.getByText("No open reminders.")).toBeVisible();
@@ -181,6 +184,117 @@ test.describe("bills from split reminders", () => {
     await page.getByRole("link", { name: /Reminders,/ }).click();
     await page.clock.setFixedTime(new Date("2026-07-04T00:30:00Z"));
     await meal.getByRole("button", { name: "Add bill" }).click();
+  });
+
+  test("a local meal day ahead of UTC must be corrected on Details", async ({ page, expenses }) => {
+    await page.clock.setFixedTime(new Date("2026-07-01T12:00:00Z"));
+    const dialog = page.getByRole("dialog");
+    const next = dialog.getByRole("button", { name: "Next: Add Participants" });
+    await next.click();
+    await expect(dialog.getByRole("alert")).toContainText("2026-07-01 (UTC)");
+    const date = dialog.getByLabel("Expense date");
+    await expect(date).toHaveText("July 2, 2026");
+    await date.click();
+    await page.getByRole("button", { name: /July 1st, 2026/ }).click();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await next.click();
+    await dialog.getByRole("button", { name: "Create expense" }).click();
+    await expect(page.getByRole("heading", { name: "Supper" })).toBeVisible();
+    expect(expenses.expense.expenseDate).toBe("2026-07-01");
+  });
+
+  test("edits survive when the sender removes the reminder during entry", async ({ page, context, servers, api }) => {
+    const dialog = page.getByRole("dialog");
+    const description = dialog.getByLabel("Description (optional)");
+    await description.fill("Edited supper");
+    api.viewer = "friend";
+    const sender = await context.newPage();
+    await sender.goto(servers.absent + "friends/friendship/reminders");
+    const meal = sender.getByRole("listitem").filter({ hasText: "Supper" });
+    await meal.getByRole("button", { name: "Mark as done" }).click();
+    await sender.getByRole("alertdialog").getByRole("button", { name: "Mark as done" }).click();
+    await expect(meal).toHaveCount(0);
+    api.viewer = "me";
+    await sender.close();
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByText("Supper", { exact: true })).toHaveCount(0);
+    await expect(description).toHaveValue("Edited supper");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("heading", { name: "Open reminders" })).toBeFocused();
+  });
+
+  for (const method of ["POST", "PUT"]) {
+    test(`Back during ${method} lets the save finish without leaving the friend page`, async ({ page, expenses, servers }) => {
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Next: Add Participants" }).click();
+      let release = () => {};
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      if (method === "POST") expenses.pending = pending;
+      else expenses.pendingSync = pending;
+      const saved = page.waitForResponse(response => response.url().endsWith("/expense/participants"));
+      try {
+        await dialog.getByRole("button", { name: "Create expense" }).click();
+        await expect.poll(() => expenses.calls.at(-1)?.method).toBe(method);
+        await page.goBack();
+        await expect(dialog).toHaveCount(0);
+      } finally { release(); }
+      await (await saved).finished();
+      await expect(page.getByRole("link", { name: /Reminders,/ })).toBeFocused({ timeout: 2000 });
+      await expect(page).toHaveURL(servers.absent + "friends/friendship", { timeout: 1500 });
+      expect(expenses.calls.map(call => call.method)).toEqual(["POST", "PUT"]);
+    });
+  }
+
+  for (const method of ["POST", "PUT"]) {
+    test(`offline before ${method} does not queue a write on reconnect`, async ({ page, context, expenses }) => {
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Next: Add Participants" }).click();
+      let release = () => {};
+      if (method === "PUT") expenses.pending = new Promise<void>(resolve => { release = resolve; });
+      else await context.setOffline(true);
+      try {
+        await dialog.getByRole("button", { name: "Create expense" }).click();
+        if (method === "PUT") {
+          await expect.poll(() => expenses.calls.length).toBe(1);
+          await context.setOffline(true);
+        }
+      } finally { release(); }
+      await expect(dialog.getByRole("alert")).toContainText(/offline/i, { timeout: 2500 });
+      if (method === "POST") {
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+      const refreshed = page.waitForResponse(response => response.url().endsWith("/friendship/split-reminders"));
+      await context.setOffline(false);
+      await refreshed;
+      if (method === "POST") {
+        expect(expenses.calls).toEqual([]);
+        await page.getByRole("listitem").filter({ hasText: "Supper" }).getByRole("button", { name: "Add bill" }).click();
+        await dialog.getByRole("button", { name: "Next: Add Participants" }).click();
+        await dialog.getByRole("button", { name: "Create expense" }).click();
+      } else {
+        expect(expenses.calls.map(call => call.method)).toEqual(["POST"]);
+        await dialog.getByRole("button", { name: "Save participants" }).click();
+      }
+      await expect(page.getByRole("heading", { name: "Supper" })).toBeVisible();
+      expect(expenses.calls.map(call => call.method)).toEqual(["POST", "PUT"]);
+    });
+  }
+
+  test("a lost create response directs the payer to Drafts instead of creating twice", async ({ page, expenses }) => {
+    expenses.loseResponse = true;
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Next: Add Participants" }).click();
+    const create = dialog.getByRole("button", { name: "Create expense" });
+    await create.click();
+    await expect(dialog.getByRole("alert")).toContainText("Check Drafts", { timeout: 2500 });
+    expect(expenses.expense.description).toBe("Supper");
+    await expect(create).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Back" })).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    expect(expenses.calls.map(call => call.method)).toEqual(["POST"]);
   });
 
   for (const actor of ["me", "friend"] as const) {
@@ -263,6 +377,9 @@ test.describe("bills from split reminders", () => {
     } finally { release(); }
     await expect(page.getByRole("status").filter({ hasText: "Failed to update participants" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Back" })).toHaveCount(0);
+    await page.route("**/friendships/friendship/split-reminders", route => route.fulfill({ status: 500, json: {} }));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByText("Retry loading reminders")).toBeVisible();
     expenses.failSync = false;
     await dialog.getByRole("button", { name: "Save participants" }).click();
     await expect(page.getByRole("heading", { name: "Supper" })).toBeVisible();

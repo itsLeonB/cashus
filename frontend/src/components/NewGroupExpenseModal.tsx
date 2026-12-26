@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEventHandler } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEventHandler } from "react";
 import {
   Loader2,
   Camera,
@@ -26,7 +26,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useUploadPermission } from "@/hooks/useUploadPermission";
 import { getApiErrorMessage } from "@/lib/api/errors";
 import { TransactionDateField } from "@/components/TransactionDateField";
-import { getTodayDateString } from "@/lib/validations/transaction";
+import { getTodayDateString, transactionDateSchema } from "@/lib/validations/transaction";
 import { ParticipantSelector } from "./ParticipantSelector";
 import { ImageUploadArea } from "./ImageUploadArea";
 import { CurrencySelect } from "./CurrencySelect";
@@ -35,21 +35,26 @@ import { UploadLimitInfo } from "./UploadLimitInfo";
 type InputType = "upload" | "manual";
 type Step = "details" | "upload" | "participants";
 
+export type ExpensePrefill = { description: string; expenseDate?: string; payerId: string; friendId: string };
+
 interface NewGroupExpenseModalProps {
   open: boolean;
-  prefill?: { description: string; expenseDate?: string; payerId: string; friendId: string };
+  prefill?: ExpensePrefill;
+  onCloseAutoFocus?: (event: Event) => void;
   onOpenChange: (open: boolean) => void;
 }
 
 export function NewGroupExpenseModal({
   open,
   prefill,
+  onCloseAutoFocus,
   onOpenChange,
 }: Readonly<NewGroupExpenseModalProps>) {
   const { user } = useAuth();
   const defaultCurrency = user?.homeCurrency || "IDR";
   const [description, setDescription] = useState(prefill?.description ?? "");
   const [expenseDate, setExpenseDate] = useState(() => prefill?.expenseDate ?? getTodayDateString());
+  const [dateError, setDateError] = useState("");
   const [expenseDateSelected, setExpenseDateSelected] = useState(!!prefill?.expenseDate);
   useEffect(() => {
     if (open && !prefill) {
@@ -62,9 +67,18 @@ export function NewGroupExpenseModal({
   const [step, setStep] = useState<Step>("details");
   const [expenseId, setExpenseId] = useState<string | null>(null);
 
-  const createDraft = useCreateDraftExpense();
-  const syncParticipants = useSyncParticipants();
+  // A reminder save must fail rather than queue writes after the dialog closes.
+  const networkMode = prefill ? "always" : "online";
+  const createDraft = useCreateDraftExpense(networkMode);
+  const syncParticipants = useSyncParticipants(networkMode);
+  const [offline, setOffline] = useState(false);
+  const [unknownDraft, setUnknownDraft] = useState(false);
   const submitting = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const pending = createDraft.isPending || syncParticipants.isPending;
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -93,31 +107,59 @@ export function NewGroupExpenseModal({
         description,
         currency,
         expenseDate: expenseDateSelected ? expenseDate : undefined,
+      }, {
+        onError: error => {
+          const status = error?.status;
+          if (prefill && (!status || status === 408 || status >= 500)) {
+            setUnknownDraft(true);
+            return;
+          }
+          toast({
+            variant: "destructive",
+            title: "Failed to create expense",
+            description: getApiErrorMessage(error),
+          });
+        },
       });
-      setExpenseId(expense.id);
+      if (prefill && !expense?.id) {
+        if (mounted.current) setUnknownDraft(true);
+        return null;
+      }
+      if (mounted.current) setExpenseId(expense.id);
       return expense.id;
-    } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "Failed to create expense",
-        description: getApiErrorMessage(error),
-      });
+    } catch {
       return null;
     }
   };
 
   const createWithParticipants = async (data: ExpenseParticipantsRequest) => {
-    if (submitting.current) return;
+    if (submitting.current || unknownDraft) return;
+    if (!navigator.onLine) {
+      setOffline(true);
+      return;
+    }
+    setOffline(false);
     submitting.current = true;
     try {
       // Retry participant errors on the draft we just created.
       const id = expenseId ?? await createExpense();
       if (!id) return;
-      await syncParticipants.mutateAsync({ expenseId: id, data });
+      if (!navigator.onLine) {
+        if (mounted.current) setOffline(true);
+        return;
+      }
+      await syncParticipants.mutateAsync({ expenseId: id, data }, {
+        onError: error => toast({
+          variant: "destructive",
+          title: "Failed to update participants",
+          description: getApiErrorMessage(error),
+        }),
+      });
+      if (!mounted.current) return;
       if (inputType === "upload") setStep("upload");
       else navigate(`/expenses/${id}`);
-    } catch (error) {
-      toast({ variant: "destructive", title: "Failed to update participants", description: getApiErrorMessage(error) });
+    } catch {
+      // Keep the draft ID and selection for another attempt.
     } finally {
       submitting.current = false;
     }
@@ -138,13 +180,18 @@ export function NewGroupExpenseModal({
     }
 
     if (prefill) {
+      if (!transactionDateSchema.safeParse(expenseDate).success) {
+        setDateError(`Choose a valid expense date on or before ${getTodayDateString()} (UTC).`);
+        return;
+      }
       setStep("participants");
-    } else if (await createExpense()) {
+    } else if (await createExpense() && mounted.current) {
       setStep(inputType === "upload" ? "upload" : "participants");
     }
   };
 
   const finishUpload = () => {
+    if (!mounted.current) return;
     if (prefill) navigate(`/expenses/${expenseId}`);
     else setStep("participants");
   };
@@ -197,10 +244,10 @@ export function NewGroupExpenseModal({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="font-display flex items-center gap-2">
-            {step !== "details" && !(prefill && expenseId) && (
+            {step !== "details" && !(prefill && (expenseId || unknownDraft)) && (
               <Button
                 type="button"
                 variant="ghost"
@@ -249,10 +296,12 @@ export function NewGroupExpenseModal({
                 disabled={createDraft.isPending}
                 value={expenseDate}
                 onChange={(value) => {
+                  setDateError("");
                   setExpenseDate(value);
                   setExpenseDateSelected(true);
                 }}
               />
+              {dateError && <p role="alert" className="text-sm text-destructive">{dateError}</p>}
             </div>
 
             <div className="space-y-2">
@@ -327,9 +376,15 @@ export function NewGroupExpenseModal({
           </div>
         )}
 
+        {unknownDraft && (
+          <p role="alert">We couldn’t confirm the save. Check Drafts in Expenses before starting another bill.</p>
+        )}
+        {offline && step === "participants" && (
+          <p role="alert">You’re offline. Reconnect and try again, or close this form.</p>
+        )}
         {/* Keep the selection mounted when going back to edit details. */}
         {prefill ? (
-          <fieldset hidden={step !== "participants"} disabled={pending} inert={pending} className="space-y-3">
+          <fieldset hidden={step !== "participants"} disabled={pending || unknownDraft} inert={pending} className="space-y-3">
             <legend className="text-sm font-medium">Select Participants</legend>
             <ParticipantSelector
               initialParticipantIds={[prefill.payerId, prefill.friendId]}

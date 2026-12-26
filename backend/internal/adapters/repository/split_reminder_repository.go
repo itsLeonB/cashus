@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/domain/dto"
 	"github.com/itsLeonB/cashback/internal/domain/entity/users"
+	"github.com/itsLeonB/cashback/internal/domain/message"
 	"github.com/itsLeonB/ungerr"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -83,6 +84,12 @@ func (r *splitReminderRepository) Send(ctx context.Context, actor, friendship uu
 		row.UpdatedAt = row.CreatedAt
 		if err := tx.Create(&row).Error; err != nil {
 			return ungerr.Wrap(err, "create reminder")
+		}
+		if direct {
+			alert := message.SplitReminderCreated{ID: row.ID, RecipientProfileID: recipient}.Notification()
+			if err := tx.Create(&alert).Error; err != nil {
+				return ungerr.Wrap(err, "create split reminder notification")
+			}
 		}
 		return nil
 	})

@@ -154,6 +154,7 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		require.NoError(t, db.WithContext(t.Context()).Exec("DELETE FROM friendships WHERE id=?", privateFriendship).Error)
 	})
 	assert.Empty(t, tasks.messages)
+	assert.Empty(t, unreadAlerts(t, router, anonProfile))
 	t.Run("sending and marking done leave finances unchanged", func(t *testing.T) {
 		financialState := func() map[string]string { return reminderFinancialState(t, router, actor) }
 		before := financialState()
@@ -178,6 +179,9 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		payload, err := json.Marshal(tasks.messages[0])
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"id":"`+sent.Data.ID+`","recipientProfileId":"`+recipient+`"}`, string(payload))
+		alerts := unreadAlerts(t, router, recipient)
+		require.Len(t, alerts, 1)
+		require.Equal(t, 204, reminderRequest(router, "PATCH", "/api/v1/notifications/"+alerts[0].ID.String(), "", recipient).Code)
 	})
 
 	t.Run("creation alerts", func(t *testing.T) { testReminderAlerts(t, db, path, actor, recipient) })

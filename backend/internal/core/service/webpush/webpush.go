@@ -1,6 +1,9 @@
 package webpush
 
 import (
+	"net/http"
+	"time"
+
 	"github.com/SherClockHolmes/webpush-go"
 	"github.com/itsLeonB/cashback/internal/core/config"
 	"github.com/itsLeonB/cashback/internal/core/logger"
@@ -18,6 +21,7 @@ type webpushClient struct {
 func NewWebPush(cfg config.Push) *webpushClient {
 	return &webpushClient{
 		&webpush.Options{
+			HTTPClient:      &http.Client{Timeout: 10 * time.Second},
 			VAPIDPublicKey:  cfg.VapidPublicKey,
 			VAPIDPrivateKey: cfg.VapidPrivateKey,
 			Subscriber:      cfg.VapidSubject,

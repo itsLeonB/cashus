@@ -15,8 +15,8 @@ import { formatTransactionDateValue } from "@/lib/validations/transaction";
 import { getApiErrorMessage } from "@/lib/api/errors";
 import type { SplitReminder } from "@/lib/api/types";
 
-export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous, page = false, profileId = "" }: Readonly<{
-  friendshipId: string; friendProfileId: string; anonymous: boolean; page?: boolean; profileId?: string;
+export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous, page = false, profileId = "", friendshipError = false }: Readonly<{
+  friendshipId: string; friendProfileId: string; anonymous: boolean; page?: boolean; profileId?: string; friendshipError?: boolean;
 }>) {
   const [prefill, setPrefill] = useState<ExpensePrefill | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -42,6 +42,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
   return <div className="space-y-6">
     <Link to={base} className="text-muted-foreground hover:text-foreground">Back to friend</Link>
     <h1 ref={title} tabIndex={-1} className="text-2xl font-display font-bold">Split reminders</h1>
+    {friendshipError ? <p role="alert">Could not load friendship.</p> : <>
     <p>{anonymous ? "Save a private reminder about a meal your friend paid for. Only you can see it until you link profiles. Sharing a meal message is optional. This does not create a debt." : "Ask the friend who paid to record and split a shared expense. This does not create a debt."}</p>
     <Card><CardContent className="space-y-4 pt-6">
       <SplitReminderForm key={anonymous ? "private" : "in-app"} privateReminder={anonymous} draftKey={JSON.stringify([anonymous ? "private" : "in-app", profileId, friendshipId])} onSend={async (data) => { await send.mutateAsync(data); }} />
@@ -64,7 +65,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
               onClick={async event => {
                 const button = event.currentTarget;
                 const fresh = await reminders.refetch();
-                if (!fresh.isSuccess || fresh.fetchStatus !== "idle") return;
+                if (!button.isConnected || !fresh.isSuccess || fresh.fetchStatus !== "idle") return;
                 const item = fresh.data.find(row => row.id === reminder.id);
                 if (!item || !canAddBill(item)) return;
                 trigger.current = button;
@@ -95,6 +96,7 @@ export function FriendSplitReminders({ friendshipId, friendProfileId, anonymous,
         </li>)}
       </ul>}
     </CardContent></Card>
+    </>}
     {prefill && <NewGroupExpenseModal open prefill={prefill}
       onOpenChange={open => { if (!open) setPrefill(null); }}
       onCloseAutoFocus={event => {

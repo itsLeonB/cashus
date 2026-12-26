@@ -360,6 +360,44 @@ test.describe("bills from split reminders", () => {
     await expect(meal.getByRole("button", { name: "Add bill" })).toBeVisible();
   });
 
+  test("friendship refresh errors preserve edits and the participant retry without another draft", async ({ page, expenses }) => {
+    const dialog = page.getByRole("dialog");
+    const description = dialog.getByLabel("Description (optional)");
+    await description.fill("Edited supper");
+    const next = dialog.getByRole("button", { name: "Next: Add Participants" });
+    await next.click();
+    await dialog.getByRole("button", { name: /Test Friend/ }).click();
+    const friendship = "**/friendships/friendship";
+    const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await page.clock.setFixedTime(new Date(Date.now() + 600_000));
+    await page.route(friendship, route => route.fulfill({ status: 503, json: {} }));
+    await refresh();
+    const error = page.getByText("Could not load friendship.");
+    await expect(error).toBeVisible();
+    await expect(page.getByRole("button", { name: /Add bill|Send split reminder|Mark as done/, includeHidden: true })).toHaveCount(0);
+    await expect(dialog.getByText("1 participant selected • Payer: Me")).toBeVisible();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await expect(description).toHaveValue("Edited supper");
+    await page.unroute(friendship);
+    await refresh();
+    await expect(error).toHaveCount(0);
+    await next.click();
+    expenses.failSync = true;
+    await dialog.getByRole("button", { name: "Create expense" }).click();
+    await expect(page.getByText("Failed to update participants")).toBeVisible();
+    await page.clock.setFixedTime(new Date(Date.now() + 1_200_000));
+    await page.route(friendship, route => route.fulfill({ status: 503, json: {} }));
+    await refresh();
+    await expect(error).toBeVisible();
+    await page.unroute(friendship);
+    await refresh();
+    await expect(error).toHaveCount(0);
+    expenses.failSync = false;
+    await dialog.getByRole("button", { name: "Save participants" }).click();
+    await expect(page.getByRole("heading", { name: "Edited supper" })).toBeVisible();
+    expect(expenses.calls.map(call => call.method)).toEqual(["POST", "PUT", "PUT"]);
+  });
+
   test("a participant retry after creation never posts another draft", async ({ page, expenses }) => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Next: Add Participants" }).click();

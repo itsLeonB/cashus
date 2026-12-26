@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import type { Page } from "@playwright/test";
 import type { SplitReminder } from "../src/lib/api/types";
 import { test as base, expect } from "./fixtures";
@@ -170,6 +172,36 @@ for (const reason of ["deleted", "outsider"] as const) {
 
 test.describe("push login return", () => {
   test.use({ authState: "anonymous" });
+  test("warm push on login survives sign-in and checks reminder access", async ({ page, servers, alerts }) => {
+    await page.goto(servers.absent + "login");
+    const email = page.getByRole("textbox", { name: "Email", exact: true });
+    await expect(email).toBeVisible();
+    alerts.notificationId = "alert/one&source=evil";
+    let click: (event: unknown) => void;
+    const client = {
+      url: page.url(), focus: async () => {},
+      postMessage: (data: unknown) => page.evaluate(data => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data })), data),
+    };
+    runInNewContext(readFileSync("public/sw.js", "utf8"), {
+      URL, URLSearchParams,
+      self: {
+        location: new URL(page.url()), clients: { matchAll: async () => [client] },
+        addEventListener(type: string, handler: typeof click) { if (type === "notificationclick") click = handler; },
+      },
+    });
+    await new Promise<void>((resolve, reject) => click({
+      notification: { close() {}, data: { notification_id: alerts.notificationId, reminder_id: reminderId } },
+      waitUntil: (promise: Promise<void>) => promise.then(resolve, reject),
+    }));
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("cashus_notification_context"))).toContain(reminderId);
+    expect(detailReads(alerts)).toHaveLength(0);
+    await email.fill("me@example.test");
+    await page.getByLabel("Password", { exact: true }).fill("password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(dinner(page)).toBeVisible();
+    expect(detailReads(alerts)).toHaveLength(1);
+    expect(writes(alerts)).toEqual([{ method: "PATCH", path: "/api/v1/notifications/alert%2Fone%26source%3Devil" }]);
+  });
   test("cold hint survives login and opens only after fresh access validation", async ({ page, servers, alerts }) => {
     await page.goto(servers.absent + `friends?notification_id=${notificationId}&reminder_id=${reminderId}&source=push`);
     await expect(page).toHaveURL(/\/login$/);
@@ -190,6 +222,22 @@ test("a denied notification read does not prevent an independently authorized re
   expect(detailReads(alerts)).toHaveLength(1);
   expect(writes(alerts)).toEqual([{ method: "PATCH", path: `/api/v1/notifications/${notificationId}` }]);
   expect(await page.evaluate(() => sessionStorage.getItem("cashus_notification_context"))).toBeNull();
+});
+
+test("repeated push on the same error page rechecks removal and recovery", async ({ page, servers, alerts }) => {
+  alerts.unavailable = true;
+  await page.goto(servers.absent + `friends?notification_id=${notificationId}&reminder_id=${reminderId}&source=push`);
+  await expectUnavailable(page);
+  const repeat = () => page.evaluate(data => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data })), {
+    type: "NOTIFICATION_CLICK", notificationId, reminderId,
+  });
+  await repeat();
+  await expect.poll(() => detailReads(alerts).length).toBe(2);
+  await expectUnavailable(page);
+  alerts.unavailable = false;
+  await repeat();
+  await expect(dinner(page)).toBeVisible();
+  expect(detailReads(alerts)).toHaveLength(3);
 });
 
 test("opening the same pending push again rechecks access after its first read", async ({ page, servers, alerts }) => {
@@ -238,6 +286,23 @@ test("unresolvable old ID-only push clears persisted intent and shows unavailabl
   await expect(page).toHaveURL(/\/friends$/);
   await expect(page.getByText("Dinner", { exact: true })).toHaveCount(0);
 });
+
+for (const destination of ["friend", "dropdown"]) {
+  test(`missing notification alert clears on ${destination} navigation`, async ({ page, servers }) => {
+    await page.goto(servers.absent + "friends?notification_id=missing&source=push");
+    await expect(page).toHaveURL(/\/friends$/);
+    const alert = page.getByText("This notification is no longer available.");
+    await expect(alert).toBeVisible();
+    if (destination === "dropdown") {
+      await openAlert(page);
+      await expect(dinner(page)).toBeVisible();
+    } else {
+      await navigate(page, "/friends/friendship");
+      await expect(page.locator("[data-reminder-inbox]")).toBeVisible();
+    }
+    await expect(alert).toHaveCount(0);
+  });
+}
 
 test("mark all read leaves reminders unchanged and does not open them", async ({ page, servers, alerts }) => {
   await page.goto(servers.absent + "friends/friendship");

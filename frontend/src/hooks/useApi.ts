@@ -626,11 +626,11 @@ export function useUnreadNotifications() {
   });
 }
 
-export function useMarkNotificationAsRead(id: string) {
+export function useMarkNotificationAsRead() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: () => notificationApi.markAsRead(id),
+    mutationFn: notificationApi.markAsRead,
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: queryKeys.notifications.unread,

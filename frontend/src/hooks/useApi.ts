@@ -331,10 +331,11 @@ export function useGroupExpense(
   });
 }
 
-export function useCreateDraftExpense() {
+export function useCreateDraftExpense(networkMode: "always" | "online" = "online") {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode,
     mutationFn: groupExpensesApi.createDraft,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.groupExpenses.all });
@@ -416,10 +417,11 @@ export function useDeleteGroupExpense() {
   });
 }
 
-export function useSyncParticipants() {
+export function useSyncParticipants(networkMode: "always" | "online" = "online") {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode,
     mutationFn: ({ expenseId, data }: { expenseId: string; data: ExpenseParticipantsRequest }) =>
       groupExpensesApi.syncParticipants(expenseId, data),
     onSuccess: (_, { expenseId }) => {

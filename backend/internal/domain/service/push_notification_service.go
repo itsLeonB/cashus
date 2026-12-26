@@ -118,7 +118,8 @@ func (s *pushNotificationService) Deliver(ctx context.Context, msg message.Notif
 		return nil
 	}
 
-	return s.transactor.WithinTransaction(ctx, func(ctx context.Context) error {
+	var reminder entity.Notification
+	err := s.transactor.WithinTransaction(ctx, func(ctx context.Context) error {
 		notif, err := s.getPushableNotification(ctx, msg.ID)
 		if err != nil {
 			return err
@@ -127,7 +128,10 @@ func (s *pushNotificationService) Deliver(ctx context.Context, msg message.Notif
 			return nil
 		}
 
-		if err = s.deliverToSubs(ctx, notif); err != nil {
+		if notif.Type == (message.SplitReminderCreated{}).Type() {
+			// Commit the claim before sending: a missed push is safer than a duplicate.
+			reminder = notif
+		} else if err = s.deliverToSubs(ctx, notif); err != nil {
 			return err
 		}
 
@@ -137,12 +141,19 @@ func (s *pushNotificationService) Deliver(ctx context.Context, msg message.Notif
 		}
 
 		_, err = s.notificationRepo.Update(ctx, notif)
+		if !reminder.IsZero() {
+			return err
+		}
 		if err != nil {
 			logger.Error(err)
 		}
 
 		return nil
 	})
+	if err != nil || reminder.IsZero() {
+		return err
+	}
+	return s.deliverToSubs(ctx, reminder)
 }
 
 func (s *pushNotificationService) deliverToSubs(ctx context.Context, notif entity.Notification) error {
@@ -167,15 +178,11 @@ func (s *pushNotificationService) deliverToSubs(ctx context.Context, notif entit
 		return nil
 	}
 
-	// Construct push payload
-	payloadBytes, err := json.Marshal(
-		map[string]interface{}{
-			"title": title,
-			"data": map[string]interface{}{
-				"notification_id": notif.ID.String(),
-			},
-		},
-	)
+	data := map[string]string{"notification_id": notif.ID.String()}
+	if notif.Type == (message.SplitReminderCreated{}).Type() {
+		data["reminder_id"] = notif.EntityID.String()
+	}
+	payloadBytes, err := json.Marshal(map[string]any{"title": title, "data": data})
 	if err != nil {
 		return ungerr.Wrap(err, "failed to marshal push payload")
 	}

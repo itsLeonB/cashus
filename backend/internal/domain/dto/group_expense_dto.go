@@ -18,6 +18,7 @@ type NewGroupExpenseRequest struct {
 
 type GroupExpenseResponse struct {
 	BaseDTO
+	ExpenseDate      string          `json:"expenseDate" format:"date"`
 	Currency         string          `json:"currency"`
 	TotalAmount      decimal.Decimal `json:"totalAmount"`
 	ItemsTotalAmount decimal.Decimal `json:"itemsTotalAmount"`
@@ -47,6 +48,7 @@ type ExpenseParticipantResponse struct {
 }
 
 type NewDraftRequest struct {
+	ExpenseDate   string    `json:"expenseDate,omitempty"`
 	UserProfileID uuid.UUID `json:"-"`
 	Description   string    `json:"description"`
 	Currency      string    `json:"currency"`

@@ -317,7 +317,8 @@ CREATE TABLE public.group_expenses (
     fees_total numeric(20,2) DEFAULT 0 NOT NULL,
     payer_profile_id uuid,
     creator_profile_id uuid NOT NULL,
-    processed boolean DEFAULT false NOT NULL
+    processed boolean DEFAULT false NOT NULL,
+    expense_date date DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text))::date NOT NULL
 );
 
 

@@ -154,18 +154,18 @@ func TestFailedMigrationCanRetry(t *testing.T) {
 	d.sql("DROP TABLE split_reminders")
 	output, err = d.cli().CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	require.Equal(t, "42", d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied"))
+	require.Equal(t, "43", d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied"))
 }
 
 func TestFreshHistoryAndNoOp(t *testing.T) {
 	d := newTestDatabase(t)
 	output, err := d.cli().CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	require.Contains(t, string(output), "version=20260905090000")
+	require.Contains(t, string(output), "version=20260906090000")
 	require.Contains(t, string(output), "exit_status=0")
 	require.NotContains(t, string(output), "disposable")
 	count := d.sql("SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied")
-	require.Equal(t, "42", count)
+	require.Equal(t, "43", count)
 	require.Equal(t, "split_reminders", d.sql("SELECT to_regclass('split_reminders')"))
 	output, err = d.cli().CombinedOutput()
 	require.NoError(t, err, "%s", output)

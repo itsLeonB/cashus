@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+
+	"github.com/itsLeonB/ungerr"
 
 	"github.com/google/uuid"
 	httpapi "github.com/itsLeonB/cashback/internal/adapters/http/huma"
@@ -24,11 +27,33 @@ func newGroupExpenseHandler(
 	}
 }
 
+// Huma treats null as omission for optional fields. Only omission defaults to today.
+type optionalExpenseDate string
+
+func (d *optionalExpenseDate) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return ungerr.ValidationError("expenseDate must be a date")
+	}
+	if err := json.Unmarshal(data, (*string)(d)); err != nil {
+		return ungerr.Wrap(err, "decode expense date")
+	}
+	return nil
+}
+
 type CreateGroupExpenseDraftInput struct {
 	httpapi.AuthInput
 	Body struct {
-		Description string `json:"description,omitempty"`
-		Currency    string `json:"currency" minLength:"3" maxLength:"3"`
+		ExpenseDate optionalExpenseDate `json:"expenseDate,omitempty" format:"date"`
+		Description string              `json:"description,omitempty"`
+		Currency    string              `json:"currency" minLength:"3" maxLength:"3"`
+	}
+}
+
+type UpdateGroupExpenseDateInput struct {
+	httpapi.AuthInput
+	GroupExpenseID uuid.UUID `path:"groupExpenseID"`
+	Body           struct {
+		ExpenseDate string `json:"expenseDate" format:"date"`
 	}
 }
 
@@ -79,10 +104,15 @@ func (geh *groupExpenseHandler) createGroupExpenseDraft(ctx context.Context, in 
 	request := dto.NewDraftRequest{
 		UserProfileID: in.ProfileID,
 		Description:   in.Body.Description,
+		ExpenseDate:   string(in.Body.ExpenseDate),
 		Currency:      in.Body.Currency,
 	}
 
 	return geh.groupExpenseService.CreateDraft(ctx, request)
+}
+
+func (geh *groupExpenseHandler) updateGroupExpenseDate(ctx context.Context, in UpdateGroupExpenseDateInput) error {
+	return geh.groupExpenseService.UpdateExpenseDate(ctx, in.ProfileID, in.GroupExpenseID, in.Body.ExpenseDate)
 }
 
 func (geh *groupExpenseHandler) getGroupExpenses(ctx context.Context, in GetAllGroupExpensesInput) ([]dto.GroupExpenseResponse, error) {
@@ -128,6 +158,15 @@ func (geh *groupExpenseHandler) Routes() []endpoint.Registrable {
 			SuccessCode: http.StatusCreated,
 			Secured:     true,
 			HandlerFunc: geh.createGroupExpenseDraft,
+		}),
+		endpoint.NewNoBody(endpoint.NoBodyEndpoint[UpdateGroupExpenseDateInput]{
+			OperationID: "update-group-expense-date",
+			Method:      http.MethodPut,
+			Path:        "/api/v1/group-expenses/{groupExpenseID}/expense-date",
+			Summary:     "Update the date of an unconfirmed group expense",
+			Tags:        []string{"group-expenses"},
+			Secured:     true,
+			HandlerFunc: geh.updateGroupExpenseDate,
 		}),
 		endpoint.New(endpoint.Endpoint[GetAllGroupExpensesInput, []dto.GroupExpenseResponse]{
 			OperationID: "get-group-expenses",

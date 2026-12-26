@@ -32,6 +32,6 @@ fi
 port=$(timeout 10s docker port "$container" 5432/tcp)
 port=${port#127.0.0.1:}
 export SPLIT_REMINDER_TEST_DSN="host=127.0.0.1 port=$port user=postgres password=disposable dbname=postgres sslmode=disable connect_timeout=3"
-# Only the internal DB test runs here; the migration CLI has its own TLS fixture.
+# Only internal DB tests run here; the migration CLI has its own TLS fixture.
 timeout 360s go test -race -tags integration -count=1 -timeout=5m \
-  -run '^TestSplitRemindersHTTPPostgres$' ./internal/... "$@"
+  -run '^Test(SplitReminders|GroupExpenseDate)HTTPPostgres$' ./internal/... "$@"

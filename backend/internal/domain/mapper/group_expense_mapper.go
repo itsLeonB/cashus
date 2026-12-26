@@ -41,6 +41,7 @@ func GroupExpenseToResponse(
 ) dto.GroupExpenseResponse {
 	expense := dto.GroupExpenseResponse{
 		BaseDTO:          BaseToDTO(groupExpense.BaseEntity),
+		ExpenseDate:      groupExpense.ExpenseDate.Format(time.DateOnly),
 		Currency:         groupExpense.Currency,
 		TotalAmount:      groupExpense.TotalAmount,
 		ItemsTotalAmount: groupExpense.ItemsTotal,
@@ -57,7 +58,7 @@ func GroupExpenseToResponse(
 	}
 
 	if groupExpense.Description == "" {
-		expense.Description = "Untitled Expense at " + time.Now().Format(time.DateOnly)
+		expense.Description = "Untitled Expense at " + expense.ExpenseDate
 	}
 
 	if constructPreview {

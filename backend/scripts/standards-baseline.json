@@ -708,21 +708,21 @@
   },
   {
     "file": "internal/domain/service/debt_service.go",
-    "line": 377,
+    "line": 369,
     "column": 3,
     "rule": "library-error-wrap",
     "source": "return entity.Notification{}, err"
   },
   {
     "file": "internal/domain/service/debt_service.go",
-    "line": 390,
+    "line": 382,
     "column": 3,
     "rule": "library-error-wrap",
     "source": "return entity.Notification{}, err"
   },
   {
     "file": "internal/domain/service/debt_service.go",
-    "line": 405,
+    "line": 397,
     "column": 3,
     "rule": "library-error-wrap",
     "source": "return entity.Notification{}, err"
@@ -743,7 +743,7 @@
   },
   {
     "file": "internal/domain/service/group_expense_service.go",
-    "line": 687,
+    "line": 729,
     "column": 3,
     "rule": "library-error-wrap",
     "source": "return nil, err"

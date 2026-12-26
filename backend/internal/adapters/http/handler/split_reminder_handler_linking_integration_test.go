@@ -68,7 +68,10 @@ func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *gin.Engine,
 	authMiddleware := httpapi.Bridge(authgin.AuthMiddleware(services.AuthKit, transport, authkit.RequireAuth))
 	endpoint.RegisterAll(api, (&SplitReminderHandler{Repository: services.SplitReminder}).Routes(), authMiddleware)
 	endpoint.RegisterAll(api, NewProfileHandler(services.Profile).Routes(), authMiddleware)
+	endpoint.RegisterAll(api, newGroupExpenseHandler(services.GroupExpense).Routes(), authMiddleware)
 	for _, request := range []struct{ method, path string }{
+		{"POST", "/api/v1/group-expenses"},
+		{"PUT", "/api/v1/group-expenses/" + uuid.NewString() + "/expense-date"},
 		{"POST", "/api/v1/friendships/" + uuid.NewString() + "/split-reminders"},
 		{"GET", "/api/v1/friendships/" + uuid.NewString() + "/split-reminders"},
 		{"GET", "/api/v1/split-reminders/" + uuid.NewString()},

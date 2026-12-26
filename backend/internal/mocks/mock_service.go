@@ -5011,6 +5011,75 @@ func (_c *MockGroupExpenseService_SyncParticipants_Call) RunAndReturn(run func(c
 	return _c
 }
 
+// UpdateExpenseDate provides a mock function for the type MockGroupExpenseService
+func (_mock *MockGroupExpenseService) UpdateExpenseDate(ctx context.Context, profileID uuid.UUID, id uuid.UUID, raw string) error {
+	ret := _mock.Called(ctx, profileID, id, raw)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateExpenseDate")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uuid.UUID, uuid.UUID, string) error); ok {
+		r0 = returnFunc(ctx, profileID, id, raw)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockGroupExpenseService_UpdateExpenseDate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateExpenseDate'
+type MockGroupExpenseService_UpdateExpenseDate_Call struct {
+	*mock.Call
+}
+
+// UpdateExpenseDate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - profileID uuid.UUID
+//   - id uuid.UUID
+//   - raw string
+func (_e *MockGroupExpenseService_Expecter) UpdateExpenseDate(ctx any, profileID any, id any, raw any) *MockGroupExpenseService_UpdateExpenseDate_Call {
+	return &MockGroupExpenseService_UpdateExpenseDate_Call{Call: _e.mock.On("UpdateExpenseDate", ctx, profileID, id, raw)}
+}
+
+func (_c *MockGroupExpenseService_UpdateExpenseDate_Call) Run(run func(ctx context.Context, profileID uuid.UUID, id uuid.UUID, raw string)) *MockGroupExpenseService_UpdateExpenseDate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 uuid.UUID
+		if args[1] != nil {
+			arg1 = args[1].(uuid.UUID)
+		}
+		var arg2 uuid.UUID
+		if args[2] != nil {
+			arg2 = args[2].(uuid.UUID)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockGroupExpenseService_UpdateExpenseDate_Call) Return(err error) *MockGroupExpenseService_UpdateExpenseDate_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockGroupExpenseService_UpdateExpenseDate_Call) RunAndReturn(run func(ctx context.Context, profileID uuid.UUID, id uuid.UUID, raw string) error) *MockGroupExpenseService_UpdateExpenseDate_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // NewMockExpenseItemService creates a new instance of MockExpenseItemService. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewMockExpenseItemService(t interface {

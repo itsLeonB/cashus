@@ -360,6 +360,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "expenseDate": {
+            "format": "date",
+            "type": "string"
           }
         },
         "required": [
@@ -1628,6 +1632,10 @@
           "description": {
             "type": "string"
           },
+          "expenseDate": {
+            "format": "date",
+            "type": "string"
+          },
           "feesTotalAmount": {
             "type": "string"
           },
@@ -1687,6 +1695,7 @@
           }
         },
         "required": [
+          "expenseDate",
           "currency",
           "totalAmount",
           "itemsTotalAmount",
@@ -2605,6 +2614,19 @@
           "name",
           "amount",
           "quantity"
+        ],
+        "type": "object"
+      },
+      "UpdateGroupExpenseDateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "expenseDate": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expenseDate"
         ],
         "type": "object"
       },
@@ -5416,6 +5438,55 @@
           }
         ],
         "summary": "Confirm a draft group expense",
+        "tags": [
+          "group-expenses"
+        ]
+      }
+    },
+    "/api/v1/group-expenses/{groupExpenseID}/expense-date": {
+      "put": {
+        "operationId": "update-group-expense-date",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "groupExpenseID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGroupExpenseDateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update the date of an unconfirmed group expense",
         "tags": [
           "group-expenses"
         ]

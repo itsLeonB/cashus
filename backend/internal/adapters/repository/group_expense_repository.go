@@ -242,7 +242,7 @@ func (ger *groupExpenseRepositoryGorm) FindAllByOwnership(ctx context.Context, p
 		}
 	}
 
-	query = query.Order("updated_at DESC")
+	query = query.Order(expenseOrder)
 
 	if limit > 0 {
 		query = query.Limit(limit)
@@ -269,7 +269,7 @@ func (ger *groupExpenseRepositoryGorm) FindRecentByProfileID(ctx context.Context
 
 	query := db.Preload("Creator").
 		Where("creator_profile_id = ? OR id IN (SELECT group_expense_id FROM group_expense_participants WHERE participant_profile_id = ?)", profileID, profileID).
-		Order("updated_at DESC")
+		Order(expenseOrder)
 
 	if limit > 0 {
 		query = query.Limit(limit)
@@ -282,3 +282,5 @@ func (ger *groupExpenseRepositoryGorm) FindRecentByProfileID(ctx context.Context
 
 	return groupExpenses, nil
 }
+
+const expenseOrder = "group_expenses.expense_date DESC, group_expenses.created_at DESC, group_expenses.id DESC"

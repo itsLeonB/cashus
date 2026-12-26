@@ -41,6 +41,18 @@ func NewNotificationService(
 	}
 }
 
+func (ns *notificationService) HandleSplitReminderCreated(ctx context.Context, msg message.SplitReminderCreated) error {
+	return ns.publishNotification(ctx, func(context.Context) (entity.Notification, error) {
+		return entity.Notification{
+			ProfileID:  msg.RecipientProfileID,
+			Type:       msg.Type(),
+			EntityType: "split-reminder",
+			EntityID:   msg.ID,
+			Metadata:   []byte("{}"),
+		}, nil
+	})
+}
+
 func (ns *notificationService) HandleDebtCreated(ctx context.Context, msg message.DebtCreated) error {
 	ctx, span := otel.Tracer.Start(ctx, "NotificationService.HandleDebtCreated")
 	defer span.End()
@@ -128,6 +140,9 @@ func (ns *notificationService) publishNotification(ctx context.Context, construc
 		return err
 	}
 
-	go ns.taskQueue.AsyncEnqueue(ctx, message.NotificationCreated{ID: createdNotif.ID})
+	// ON CONFLICT DO NOTHING returns no database-generated ID on replay.
+	if !createdNotif.IsZero() {
+		ns.taskQueue.AsyncEnqueue(ctx, message.NotificationCreated{ID: createdNotif.ID})
+	}
 	return nil
 }

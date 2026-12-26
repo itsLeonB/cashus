@@ -21,7 +21,6 @@ import (
 	"github.com/itsLeonB/cashback/internal/core/service/mail"
 	"github.com/itsLeonB/cashback/internal/domain/dto"
 	"github.com/itsLeonB/cashback/internal/endpoint"
-	"github.com/itsLeonB/cashback/internal/mocks"
 	"github.com/itsLeonB/cashback/internal/provider"
 	"github.com/itsLeonB/ezutil/v2/simple"
 	"github.com/itsLeonB/ginkgo/pkg/middleware"
@@ -39,7 +38,7 @@ func (m *reminderMailbox) Send(_ context.Context, message mail.MailMessage) erro
 	return nil
 }
 
-func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *gin.Engine, *reminderMailbox) {
+func reminderLinkingRouter(t *testing.T, db *gorm.DB, tasks *reminderQueue) (*gin.Engine, *gin.Engine, *reminderMailbox) {
 	t.Helper()
 	previous := config.Global
 	config.Global = &config.Config{
@@ -49,10 +48,8 @@ func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *gin.Engine,
 	}
 	t.Cleanup(func() { config.Global = previous })
 	mailbox := &reminderMailbox{}
-	// Queue is an external boundary: any alert enqueue fails the test.
-	queue := mocks.NewMockTaskQueue(t)
 	repos := provider.ProvideRepositories(db, provider.ProvideTransactor(db))
-	services, cleanup, err := provider.ProvideServices(repos, &provider.CoreServices{Mail: mailbox, Queue: queue})
+	services, cleanup, err := provider.ProvideServices(repos, &provider.CoreServices{Mail: mailbox, Queue: tasks})
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 	transport, previousTransports, err := provider.ProvideAuthCookieTransports(config.Global.Auth)
@@ -80,7 +77,9 @@ func reminderLinkingRouter(t *testing.T, db *gorm.DB) (*gin.Engine, *gin.Engine,
 }
 
 func testReminderConcurrentLinking(t *testing.T, db *gorm.DB) {
-	router := reminderFinanceRouter(db)
+	tasks := &reminderQueue{}
+	router := reminderFinanceRouter(db, tasks)
+	t.Cleanup(func() { assert.Empty(t, tasks.messages) })
 	owner, real, anonymous := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	realFriendship, privateFriendship := uuid.NewString(), uuid.NewString()
 	for _, id := range []string{owner, real} {
@@ -159,7 +158,8 @@ func testReminderConcurrentLinking(t *testing.T, db *gorm.DB) {
 }
 
 func testReminderSlugLinking(t *testing.T, db *gorm.DB) {
-	router, authenticated, mailbox := reminderLinkingRouter(t, db)
+	tasks := &reminderQueue{}
+	router, authenticated, mailbox := reminderLinkingRouter(t, db, tasks)
 	for _, tc := range []struct {
 		name string
 		link bool
@@ -213,6 +213,7 @@ func testReminderSlugLinking(t *testing.T, db *gorm.DB) {
 			}
 			verified := reminderRequest(router, "GET", verifyPath, "", "")
 			require.Equal(t, 200, verified.Code, verified.Body.String())
+			assert.Empty(t, tasks.messages)
 			if !tc.link {
 				assert.Equal(t, 200, reminderRequest(router, "GET", path, "", owner).Code)
 				for _, original := range originals {
@@ -269,6 +270,8 @@ func testReminderSlugLinking(t *testing.T, db *gorm.DB) {
 			for _, original := range originals {
 				assert.Equal(t, 204, reminderRequest(router, "DELETE", "/api/v1/split-reminders/"+original.ID.String(), "", real).Code)
 			}
+			require.Len(t, tasks.messages, 1)
+			assert.Equal(t, "split-reminder-created", tasks.messages[0].Type())
 		})
 	}
 }

@@ -159,7 +159,7 @@ func ProvideServices(
 	debt := service.NewDebtService(repos.DebtTransaction, transferMethod, friendship, profile, groupExpense, coreSvc.Queue, repos.Transactor, friendshipBalance)
 
 	services := &Services{
-		SplitReminder: service.NewSplitReminderService(repos.SplitReminder),
+		SplitReminder: service.NewSplitReminderService(repos.SplitReminder, coreSvc.Queue),
 		AuthKit:       authKit,
 		Captcha:       service.NewTurnstileService(authConfig.TurnstileSecretKey),
 

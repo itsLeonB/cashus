@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/itsLeonB/cashback/internal/adapters/job/migrate"
+	"github.com/itsLeonB/cashback/internal/core/service/queue"
 	"github.com/itsLeonB/cashback/internal/domain/service"
 	"github.com/itsLeonB/cashback/internal/domain/service/monetization"
 	"github.com/itsLeonB/cashback/internal/provider"
@@ -23,7 +24,19 @@ import (
 	"gorm.io/gorm"
 )
 
-func reminderFinanceRouter(db *gorm.DB) *gin.Engine {
+type reminderQueue struct {
+	queue.TaskQueue
+	mu       sync.Mutex
+	messages []queue.TaskMessage
+}
+
+func (q *reminderQueue) AsyncEnqueue(_ context.Context, msg queue.TaskMessage) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.messages = append(q.messages, msg)
+}
+
+func reminderFinanceRouter(db *gorm.DB, tasks queue.TaskQueue) *gin.Engine {
 	r := provider.ProvideRepositories(db, provider.ProvideTransactor(db))
 	subs := monetization.NewSubscriptionService(r.Transactor, r.Subscription, r.PlanVersion, nil)
 	limits := service.NewSubscriptionLimitService(subs, r.ExpenseBill)
@@ -34,8 +47,9 @@ func reminderFinanceRouter(db *gorm.DB) *gin.Engine {
 	friends := service.NewFriendshipService(r.Transactor, r.Friendship, profiles)
 	expenses := service.NewGroupExpenseService(friends, r.GroupExpense, r.Transactor, nil, r.OtherFee, r.ExpenseBill, nil, nil, nil, nil, profiles)
 	debts := service.NewDebtService(r.DebtTransaction, nil, friends, profiles, expenses, nil, r.Transactor, balances)
-	return reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(r.SplitReminder)},
-		newGroupExpenseHandler(expenses).Routes(), NewDebtHandler(debts).Routes(), NewFriendshipHandler(friends, nil, balances).Routes(), NewProfileHandler(profiles).Routes())
+	alerts := service.NewNotificationService(r.Notification, debts, nil, friends, expenses, tasks)
+	return reminderRouter(&SplitReminderHandler{Repository: service.NewSplitReminderService(r.SplitReminder, tasks)},
+		NewNotificationHandler(alerts).Routes(), newGroupExpenseHandler(expenses).Routes(), NewDebtHandler(debts).Routes(), NewFriendshipHandler(friends, nil, balances).Routes(), NewProfileHandler(profiles).Routes())
 }
 
 func reminderFinancialState(t *testing.T, router *gin.Engine, actor string) map[string]string {
@@ -94,7 +108,8 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO debt_transactions(lender_profile_id, borrower_profile_id, amount, transfer_method_id, transaction_date)
 		SELECT ?, ?, 15, id, '2026-01-01' FROM transfer_methods WHERE name = 'cash'`, actor, recipient).Error)
 	require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO friendship_balances(friendship_id, currency, net_balance) VALUES (?, 'IDR', 15)`, friendship).Error)
-	router := reminderFinanceRouter(db)
+	tasks := &reminderQueue{}
+	router := reminderFinanceRouter(db, tasks)
 	path := "/api/v1/friendships/" + friendship + "/split-reminders"
 	t.Run("anonymous meals persist privately until permanently removed", func(t *testing.T) {
 		privateFriendship := uuid.NewString()
@@ -115,7 +130,7 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		id := sent.Data["id"].(string)
 		itemPath := "/api/v1/split-reminders/" + id
 		assert.Equal(t, before, reminderFinancialState(t, router, actor))
-		reloaded := reminderFinanceRouter(db)
+		reloaded := reminderFinanceRouter(db, tasks)
 		assert.Equal(t, 200, reminderRequest(reloaded, "GET", itemPath, "", actor).Code)
 		assert.Contains(t, reminderRequest(reloaded, "GET", privatePath, "", actor).Body.String(), id)
 		assert.Equal(t, 409, reminderRequest(reloaded, "POST", privatePath, body, actor).Code)
@@ -132,6 +147,7 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		assert.Equal(t, before, reminderFinancialState(t, reloaded, actor))
 		require.NoError(t, db.WithContext(t.Context()).Exec("DELETE FROM friendships WHERE id=?", privateFriendship).Error)
 	})
+	assert.Empty(t, tasks.messages)
 	t.Run("sending and marking done leave finances unchanged", func(t *testing.T) {
 		financialState := func() map[string]string { return reminderFinancialState(t, router, actor) }
 		before := financialState()
@@ -151,8 +167,14 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		require.NoError(t, json.Unmarshal(created.Body.Bytes(), &sent))
 		require.Equal(t, 204, reminderRequest(router, "DELETE", "/api/v1/split-reminders/"+sent.Data.ID, "", actor).Code)
 		assert.Equal(t, before, financialState())
+		require.Len(t, tasks.messages, 1)
+		assert.Equal(t, "split-reminder-created", tasks.messages[0].Type())
+		payload, err := json.Marshal(tasks.messages[0])
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"id":"`+sent.Data.ID+`","recipientProfileId":"`+recipient+`"}`, string(payload))
 	})
 
+	t.Run("creation alerts", func(t *testing.T) { testReminderAlerts(t, db, path, actor, recipient) })
 	t.Run("only outstanding legacy reminders remain available", func(t *testing.T) {
 		legacy, terminal := uuid.NewString(), uuid.NewString()
 		require.NoError(t, db.WithContext(t.Context()).Exec(`INSERT INTO split_reminders(id, friendship_id, sender_profile_id, recipient_profile_id, description, status)
@@ -246,6 +268,7 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	assert.Equal(t, 404, reminderRequest(router, "GET", retrieve, "", outsider).Code)
 	assert.Equal(t, 201, reminderRequest(router, "POST", path, `{"description":"meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
 	var wg sync.WaitGroup
+	beforeConcurrent := len(tasks.messages)
 	codes := make(chan int, 8)
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -265,6 +288,8 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, created)
+	require.Len(t, tasks.messages, beforeConcurrent+1)
+	beforeMerge := len(tasks.messages)
 	// A matching private reminder must survive linking without creation checks.
 	mergeFriendship := uuid.NewString()
 	require.NoError(t, db.WithContext(t.Context()).Exec("INSERT INTO friendships(id,profile_id1,profile_id2,type) VALUES(?,?,?,'ANON')", mergeFriendship, actor, anonProfile).Error)
@@ -305,6 +330,7 @@ func TestSplitRemindersHTTPPostgres(t *testing.T) {
 	assert.Equal(t, 204, reminderRequest(router, "DELETE", privateItem, "", recipient).Code)
 	assert.Equal(t, 200, reminderRequest(router, "GET", retrieve, "", actor).Code)
 	assert.Equal(t, 409, reminderRequest(router, "POST", path, `{"description":"Shared meal","mealDate":"2026-01-01T00:00:00Z"}`, actor).Code)
+	assert.Len(t, tasks.messages, beforeMerge)
 	dated := reminderRequest(router, "POST", path, `{"description":"Shared meal","mealDate":"2026-01-01T02:00:00.123456789+02:00"}`, actor)
 	require.Equal(t, 201, dated.Code, dated.Body.String())
 	assert.Contains(t, dated.Body.String(), "2026-01-01T00:00:00.123456Z")

@@ -185,6 +185,7 @@ type ProfileTransferMethodService interface {
 }
 
 type NotificationService interface {
+	HandleSplitReminderCreated(ctx context.Context, msg message.SplitReminderCreated) error
 	HandleDebtCreated(ctx context.Context, msg message.DebtCreated) error
 	HandleFriendRequestSent(ctx context.Context, msg message.FriendRequestSent) error
 	HandleFriendRequestAccepted(ctx context.Context, msg message.FriendRequestAccepted) error

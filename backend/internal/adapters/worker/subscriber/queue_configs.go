@@ -45,6 +45,10 @@ func configureQueues(providers *provider.Providers) []queueConfig {
 			withLogging(message.FriendRequestAccepted{}.Type(), providers.Services.Notification.HandleFriendRequestAccepted),
 		},
 		{
+			message.SplitReminderCreated{}.Type(),
+			withLogging(message.SplitReminderCreated{}.Type(), providers.Services.Notification.HandleSplitReminderCreated),
+		},
+		{
 			message.NotificationCreated{}.Type(),
 			withLogging(message.NotificationCreated{}.Type(), providers.PushNotification.Deliver),
 		},

@@ -16,7 +16,7 @@ require (
 	github.com/google/wire v0.7.0
 	github.com/itsLeonB/ezutil/v2 v2.4.1
 	github.com/itsLeonB/ginkgo v0.6.1
-	github.com/itsLeonB/go-authkit v0.1.1
+	github.com/itsLeonB/go-authkit v0.2.0
 	github.com/itsLeonB/go-crud v1.4.0
 	github.com/itsLeonB/ungerr v0.5.0
 	github.com/jackc/pgx/v5 v5.10.0
